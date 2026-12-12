@@ -1,7 +1,7 @@
 export type Vec3 = [number, number, number]
 export type Vec2 = [number, number]
 
-export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'shelf' | 'desk' | 'ups' | 'nvr' | 'monitor' | 'custom'
+export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'shelf' | 'desk' | 'ups' | 'nvr' | 'monitor' | 'server' | 'minipc' | 'organizer' | 'light' | 'custom'
 
 /** Un modelo de equipo (del catálogo o creado por el usuario). Medidas en metros. */
 export interface DeviceType {
@@ -63,12 +63,22 @@ export interface Wall {
   base?: number
 }
 
+/** Luz de techo (se crea sola al activar el techo y se puede mover). */
+export interface Light {
+  id: string
+  x: number
+  z: number
+  y: number
+}
+
 /** Losa de piso poligonal. y = altura de la cara superior. */
 export interface Floor {
   id: string
   pts: Vec2[]
   y: number
   thickness: number
+  /** Losa de techo (se apoya sobre los muros). */
+  ceiling?: boolean
 }
 
 /** Imagen de fondo (satélite o plano) a escala real, centrada en el origen. */
@@ -115,6 +125,7 @@ export interface Project {
   ground?: Ground
   buildings?: Building[]
   floors?: Floor[]
+  lights?: Light[]
 }
 
 export type Tool =

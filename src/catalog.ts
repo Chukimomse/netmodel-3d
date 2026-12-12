@@ -4,7 +4,7 @@ const RU = 0.04445
 const rackH = (u: number) => +(u * RU + 0.12).toFixed(3)
 
 /** Categorías de la librería, en el orden en que se muestran. */
-export const CATEGORIES = ['Racks y gabinetes', 'Switches', 'Routers', 'Bandejas', 'Energía (UPS)', 'Wi‑Fi', 'Videovigilancia', 'Enlaces', 'Oficina / hogar'] as const
+export const CATEGORIES = ['Racks y gabinetes', 'Accesorios de rack', 'Switches', 'Routers', 'Servidores', 'Bandejas', 'Energía (UPS)', 'Wi‑Fi', 'Videovigilancia', 'Enlaces', 'Oficina / hogar'] as const
 
 export const CATALOG: DeviceType[] = [
   // Racks
@@ -22,9 +22,17 @@ export const CATALOG: DeviceType[] = [
   { id: 'rt', cat: 'Routers', name: 'Router genérico (5 puertos)', kind: 'router', w: 0.44, h: RU, d: 0.25, color: '#1d4f91', mountY: 1.0, ports: 5, sfp: 1, rackable: true },
   { id: 'rt6', cat: 'Routers', name: 'Router 6 puertos', kind: 'router', w: 0.44, h: RU, d: 0.25, color: '#1d4f91', mountY: 1.0, ports: 6, sfp: 1, rackable: true },
   { id: 'rt8', cat: 'Routers', name: 'Router 8 puertos', kind: 'router', w: 0.44, h: RU, d: 0.28, color: '#1d4f91', mountY: 1.0, ports: 8, sfp: 2, rackable: true },
-  // Ocultos (proyectos antiguos)
-  { id: 'pp24', name: 'Patch panel 24p', kind: 'patch', w: 0.48, h: RU, d: 0.1, color: '#14171c', mountY: 1.0, ports: 24, rackable: true, hidden: true },
-  { id: 'odf12', name: 'ODF fibra 12p', kind: 'patch', w: 0.48, h: RU, d: 0.25, color: '#52606f', mountY: 1.0, ports: 12, rackable: true, hidden: true },
+  // Accesorios de rack
+  { id: 'pp24', cat: 'Accesorios de rack', name: 'Patch panel 24p Cat6', kind: 'patch', w: 0.44, h: RU, d: 0.1, color: '#14171c', mountY: 1.0, ports: 24, rackable: true },
+  { id: 'pp48', cat: 'Accesorios de rack', name: 'Patch panel 48p Cat6 (2U)', kind: 'patch', w: 0.44, h: 2 * RU, d: 0.1, color: '#14171c', mountY: 1.0, ports: 48, rackable: true },
+  { id: 'odf12', cat: 'Accesorios de rack', name: 'ODF fibra 12p', kind: 'patch', w: 0.44, h: RU, d: 0.25, color: '#52606f', mountY: 1.0, ports: 12, rackable: true },
+  { id: 'org1', cat: 'Accesorios de rack', name: 'Organizador horizontal 1U', kind: 'organizer', w: 0.44, h: RU, d: 0.08, color: '#1c1f24', mountY: 1.0, rackable: true },
+  { id: 'org2', cat: 'Accesorios de rack', name: 'Organizador horizontal 2U', kind: 'organizer', w: 0.44, h: 2 * RU, d: 0.1, color: '#1c1f24', mountY: 1.0, rackable: true },
+  // Servidores
+  { id: 'srv1', cat: 'Servidores', name: 'Servidor pequeño 1U', kind: 'server', w: 0.44, h: RU, d: 0.6, color: '#20252c', mountY: 1.0, ports: 2, rackable: true },
+  { id: 'srv2', cat: 'Servidores', name: 'Servidor mediano 2U', kind: 'server', w: 0.44, h: 2 * RU, d: 0.7, color: '#20252c', mountY: 1.0, ports: 4, rackable: true },
+  { id: 'srv4', cat: 'Servidores', name: 'Servidor grande 4U', kind: 'server', w: 0.44, h: 4 * RU, d: 0.75, color: '#20252c', mountY: 1.0, ports: 4, sfp: 2, rackable: true },
+  { id: 'minipc', cat: 'Servidores', name: 'Mini PC', kind: 'minipc', w: 0.12, h: 0.04, d: 0.12, color: '#2a2f36', mountY: 0, ports: 1 },
   // Bandejas
   { id: 'shelf', cat: 'Bandejas', name: 'Bandeja 1U', kind: 'shelf', w: 0.48, h: RU, d: 0.55, color: '#2d333b', mountY: 1.0, rackable: true },
   { id: 'shelf2', cat: 'Bandejas', name: 'Bandeja 2U', kind: 'shelf', w: 0.48, h: 2 * RU, d: 0.55, color: '#2d333b', mountY: 1.0, rackable: true },
@@ -50,16 +58,16 @@ export const CATALOG: DeviceType[] = [
 
 export const KIND_LABEL: Record<Kind, string> = {
   switch: 'Switch', router: 'Router', ap: 'Access point', camera: 'Cámara', rack: 'Rack',
-  patch: 'Patch panel / ODF', ptp: 'Radioenlace', shelf: 'Bandeja', desk: 'Mobiliario', ups: 'UPS', nvr: 'Grabador NVR', monitor: 'Monitor', custom: 'Otro',
+  patch: 'Patch panel / ODF', ptp: 'Radioenlace', shelf: 'Bandeja', desk: 'Mobiliario', ups: 'UPS', nvr: 'Grabador NVR', monitor: 'Monitor', server: 'Servidor', minipc: 'Mini PC', organizer: 'Organizador de cables', light: 'Luz', custom: 'Otro',
 }
 
 export const KIND_ABBR: Record<Kind, string> = {
-  switch: 'SW', router: 'RT', ap: 'AP', camera: 'CAM', rack: 'RACK', patch: 'PP', ptp: 'PtP', shelf: 'BJ', desk: 'PC', ups: 'UPS', nvr: 'NVR', monitor: 'MON', custom: 'EQ',
+  switch: 'SW', router: 'RT', ap: 'AP', camera: 'CAM', rack: 'RACK', patch: 'PP', ptp: 'PtP', shelf: 'BJ', desk: 'PC', ups: 'UPS', nvr: 'NVR', monitor: 'MON', server: 'SRV', minipc: 'PC', organizer: 'ORG', light: 'LUZ', custom: 'EQ',
 }
 
 export const KIND_COLOR: Record<Kind, string> = {
   switch: '#3b82f6', router: '#6366f1', ap: '#10b981', camera: '#ef4444', rack: '#64748b',
-  patch: '#a3a3a3', ptp: '#d946ef', shelf: '#475569', desk: '#a16207', ups: '#ca8a04', nvr: '#be123c', monitor: '#52525b', custom: '#f59e0b',
+  patch: '#a3a3a3', ptp: '#d946ef', shelf: '#475569', desk: '#a16207', ups: '#ca8a04', nvr: '#be123c', monitor: '#52525b', server: '#0ea5e9', minipc: '#14b8a6', organizer: '#475569', light: '#fde68a', custom: '#f59e0b',
 }
 
 export interface CableSpec { name: string; color: string; max: number; dashed?: boolean; note: string }

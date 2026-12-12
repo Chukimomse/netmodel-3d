@@ -3,6 +3,8 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { U } from './catalog'
+import { portLayout } from './ports'
+import { useStore } from './store'
 import type { DeviceType } from './types'
 
 /** Textura de riel de rack: 3 agujeros cuadrados por U. */
@@ -245,5 +247,99 @@ export function DomeModel({ t, highlight, hl }: { t: DeviceType; highlight: bool
         <meshStandardMaterial color="#111827" transparent opacity={0.85} metalness={0.4} roughness={0.15} />
       </mesh>
     </group>
+  )
+}
+
+/** Organizador horizontal de cables: placa frontal con anillos (dedos) y canal. */
+export function OrganizerModel({ t }: { t: DeviceType }) {
+  const n = 5
+  return (
+    <group position-y={t.h / 2}>
+      <mesh castShadow>
+        <boxGeometry args={[t.w + 0.04, t.h * 0.9, 0.012]} />
+        <meshStandardMaterial color={t.color} metalness={0.3} roughness={0.6} />
+      </mesh>
+      {Array.from({ length: n }, (_, i) => {
+        const x = -t.w / 2 + 0.03 + (i * (t.w - 0.06)) / (n - 1)
+        return (
+          <group key={i} position={[x, 0, 0.03]}>
+            {[-1, 1].map((k) => (
+              <mesh key={k} position={[k * 0.018, 0, 0]}>
+                <boxGeometry args={[0.006, t.h * 0.8, 0.055]} />
+                <meshStandardMaterial color="#2b3038" roughness={0.7} />
+              </mesh>
+            ))}
+            <mesh position={[0, t.h * 0.38, 0.026]}>
+              <boxGeometry args={[0.042, 0.006, 0.006]} />
+              <meshStandardMaterial color="#2b3038" />
+            </mesh>
+          </group>
+        )
+      })}
+    </group>
+  )
+}
+
+/** LED verde/ámbar sobre cada puerto conectado que parpadea como en un switch real (actividad). */
+export function PortLeds({ t, used }: { t: DeviceType; used: string }) {
+  const group = useRef<THREE.Group>(null)
+  const leds = useMemo(() => {
+    const L = portLayout(t)
+    return used.split(',').map((part) => +part.split(':')[0]).filter((i) => L[i]).map((i) => {
+      const p = L[i]
+      return { i, x: (p.u - p.w / 2 + p.w * 0.21 - 0.5) * t.w, y: t.h * (1 - (p.v - p.h / 2)) - 0.0012, size: Math.min(p.w * t.w * 0.3, 0.004), phase: Math.random() * 100, rate: 6 + Math.random() * 10 }
+    })
+  }, [t, used])
+  const mats = useMemo(() => leds.map(() => new THREE.MeshBasicMaterial({ color: '#4ade80', toneMapped: false })), [leds])
+  useFrame(({ clock }) => {
+    const tm = clock.elapsedTime
+    leds.forEach((l, k) => {
+      // actividad irregular: ráfagas rápidas con pausas
+      const burst = Math.sin(tm * 0.9 + l.phase) > -0.2
+      const on = !burst || Math.sin(tm * l.rate + l.phase * 3) > 0
+      mats[k].color.set(on ? '#4ade80' : '#14532d')
+    })
+  })
+  return (
+    <group ref={group}>
+      {leds.map((l, k) => (
+        <mesh key={l.i} position={[l.x, l.y, t.d / 2 + 0.0015]} material={mats[k]} raycast={() => null}>
+          <planeGeometry args={[l.size * 1.6, l.size]} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+const NO_LIGHTS: never[] = []
+
+/** Luces de techo: plafón LED que ilumina el interior. Se arrastran para moverlas. */
+export function Lights() {
+  const lights = useStore((s) => s.project.lights) ?? NO_LIGHTS
+  const selected = useStore((s) => s.selected)
+  const show = useStore((s) => s.show.ceiling)
+  const hasCeil = useStore((s) => (s.project.floors ?? []).some((f) => f.ceiling))
+  if (!lights.length || (!show && !hasCeil)) return null
+  return (
+    <>
+      {lights.map((l, i) => (
+        <group key={l.id} position={[l.x, l.y, l.z]}>
+          <mesh
+            onClick={(e) => { if (useStore.getState().tool.t !== 'select' || e.delta > 5) return; e.stopPropagation(); useStore.getState().set({ selected: l.id }) }}
+            onPointerDown={(e) => {
+              if (useStore.getState().tool.t !== 'select' || e.button !== 0) return
+              e.stopPropagation()
+              const s = useStore.getState()
+              s.commit((p) => p)
+              s.set({ lightDrag: l.id, selected: l.id })
+            }}>
+            <boxGeometry args={[0.6, 0.03, 0.6]} />
+            <meshStandardMaterial color="#fffbeb" emissive="#fff7d6" emissiveIntensity={1.4} toneMapped={false} />
+            {selected === l.id && <Edges color="#f97316" />}
+          </mesh>
+          {i < 12 && <pointLight position-y={-0.15} intensity={6} distance={7} decay={1.6} color="#fff4dc" />}
+        </group>
+      ))}
+    </>
   )
 }

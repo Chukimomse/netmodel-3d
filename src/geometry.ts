@@ -1,6 +1,6 @@
 import { CATALOG, U } from './catalog'
 import { portPoint } from './ports'
-import type { Conn, Device, DeviceType, Project, Vec2, Vec3 } from './types'
+import type { Conn, Device, DeviceType, Project, Vec2, Vec3, Wall } from './types'
 
 export const GRID = 0.25
 export const snap = (v: number, s = GRID) => Math.round(v / s) * s
@@ -43,7 +43,7 @@ export function anchor(p: Project, d: Device): Vec3 {
 
 const rackOf = (d: Device) => (d.rackId ? d.rackId : undefined)
 
-function sameRack(a: Device, b: Device) {
+export function sameRack(a: Device, b: Device) {
   const ra = rackOf(a), rb = rackOf(b)
   return (ra && ra === rb) || ra === b.id || rb === a.id
 }
@@ -55,20 +55,123 @@ function rackSide(p: Project, rack: Device, y: number): Vec3 {
   return [rack.pos[0] + lx * c + lz * s, y, rack.pos[2] - lx * s + lz * c]
 }
 
+/** Curva cuadrática muestreada (para que los latiguillos cuelguen con una leve comba). */
+function bezier(p0: Vec3, p1: Vec3, p2: Vec3, n = 8): Vec3[] {
+  const out: Vec3[] = []
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t
+    out.push([a * p0[0] + b * p1[0] + c * p2[0], a * p0[1] + b * p1[1] + c * p2[1], a * p0[2] + b * p1[2] + c * p2[2]])
+  }
+  return out
+}
+
+/**
+ * Recorrido por los muros: el cable va desde el punto `from` hasta el muro más cercano, lo sigue
+ * (pasando por las esquinas) hasta el muro más cercano al destino y baja al punto `to`.
+ * Todo a la altura y, separado ~6 cm de la cara del muro. Devuelve null si no hay un camino razonable.
+ */
+function wallRoute(p: Project, from: Vec3, to: Vec3, y: number): Vec3[] | null {
+  const walls = p.walls.filter((w) => (w.base ?? 0) - 0.1 <= y && y <= (w.base ?? 0) + w.height + 0.6)
+  if (!walls.length) return null
+  const near = (q: Vec2) => {
+    let best: { w: Wall; q: Vec2; t: number; dist: number } | null = null
+    for (const w of walls) { const r = nearestOnSeg(q, w.a, w.b); if (!best || r.dist < best.dist) best = { w, ...r } }
+    return best && best.dist < 4 ? best : null
+  }
+  const A: Vec2 = [from[0], from[2]], B: Vec2 = [to[0], to[2]]
+  const na = near(A), nb = near(B)
+  if (!na || !nb) return null
+  const key = (q: Vec2) => `${q[0].toFixed(2)},${q[1].toFixed(2)}`
+  // nodos sobre cada muro: extremos, uniones en T y los puntos de entrada/salida
+  const nodes = new Map<string, Vec2>()
+  const adj = new Map<string, { k: string; d: number; w: Wall }[]>()
+  const link = (q1: Vec2, q2: Vec2, w: Wall) => {
+    const k1 = key(q1), k2 = key(q2)
+    if (k1 === k2) return
+    const d = Math.hypot(q2[0] - q1[0], q2[1] - q1[1])
+    nodes.set(k1, q1); nodes.set(k2, q2)
+    adj.set(k1, [...(adj.get(k1) ?? []), { k: k2, d, w }])
+    adj.set(k2, [...(adj.get(k2) ?? []), { k: k1, d, w }])
+  }
+  for (const w of walls) {
+    const pts: { t: number; q: Vec2 }[] = [{ t: 0, q: w.a }, { t: 1, q: w.b }]
+    for (const o of walls) for (const e of [o.a, o.b]) {
+      if (o === w) continue
+      const r = nearestOnSeg(e, w.a, w.b)
+      if (r.dist < 0.03 && r.t > 0 && r.t < 1) pts.push({ t: r.t, q: r.q })
+    }
+    if (na.w === w) pts.push({ t: na.t, q: na.q })
+    if (nb.w === w) pts.push({ t: nb.t, q: nb.q })
+    pts.sort((x, z) => x.t - z.t)
+    for (let i = 1; i < pts.length; i++) link(pts[i - 1].q, pts[i].q, w)
+  }
+  const ka = key(na.q), kb = key(nb.q)
+  // Dijkstra
+  const dist = new Map<string, number>([[ka, 0]]), prev = new Map<string, { k: string; w: Wall }>()
+  const open = new Set([ka])
+  while (open.size) {
+    let u = '', du = Infinity
+    for (const k of open) { const d = dist.get(k)!; if (d < du) { du = d; u = k } }
+    open.delete(u)
+    if (u === kb) break
+    for (const e of adj.get(u) ?? []) {
+      const nd = du + e.d
+      if (nd < (dist.get(e.k) ?? Infinity)) { dist.set(e.k, nd); prev.set(e.k, { k: u, w: e.w }); open.add(e.k) }
+    }
+  }
+  if (ka !== kb && !prev.has(kb)) return null
+  const chain: { q: Vec2; w: Wall[] }[] = [{ q: nb.q, w: [nb.w] }]
+  for (let k = kb; k !== ka;) {
+    const pr = prev.get(k)!
+    chain[0].w.push(pr.w)
+    chain.unshift({ q: nodes.get(pr.k)!, w: [pr.w] })
+    k = pr.k
+  }
+  chain[0].w.push(na.w)
+  const direct = Math.hypot(B[0] - A[0], B[1] - A[1])
+  if ((dist.get(kb) ?? 0) > direct * 3 + 6) return null
+  // separa cada punto de la cara del muro, hacia el lado donde están los equipos
+  const M: Vec2 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]
+  const offset = (q: Vec2, ws: Wall[], toward: Vec2): Vec3 => {
+    let ox = 0, oz = 0
+    const seen: number[] = []
+    for (const w of ws) {
+      const dx = w.b[0] - w.a[0], dz = w.b[1] - w.a[1], L = Math.hypot(dx, dz) || 1
+      let nx = -dz / L, nz = dx / L
+      const ang = ((Math.atan2(nz, nx) % Math.PI) + Math.PI) % Math.PI
+      if (seen.some((s) => Math.abs(s - ang) < 0.05 || Math.abs(Math.abs(s - ang) - Math.PI) < 0.05)) continue
+      seen.push(ang)
+      if ((toward[0] - q[0]) * nx + (toward[1] - q[1]) * nz < 0) { nx = -nx; nz = -nz }
+      const off = w.thickness / 2 + 0.06
+      ox += nx * off; oz += nz * off
+    }
+    return [q[0] + ox, y, q[1] + oz]
+  }
+  return chain.map((c, i) => offset(c.q, c.w, i === 0 ? A : i === chain.length - 1 ? B : M))
+}
+
 /**
  * Recorrido del cable desde el puerto de origen al de destino.
- * Dentro del mismo rack va por el organizador lateral; si no, sale del puerto, sube por el
- * lateral del rack (si está en uno) hasta la bandeja del techo, recorre en L y baja.
+ * Dentro del mismo rack es un latiguillo (patch cord) corto de puerto a puerto, con una leve comba.
+ * Si no, sale del puerto, sube por el organizador del rack (si está en uno) hasta la bandeja, va
+ * por el muro más cercano siguiendo las esquinas y baja al otro equipo.
  */
 export function connPoints(p: Project, c: Conn): Vec3[] {
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
   if (!A || !B) return []
   const a = portPoint(p, A, c.fromPort), b = portPoint(p, B, c.toPort)
   if (c.cable === 'radio' || c.route === 'recta') return [a, b]
-  const fa = portPoint(p, A, c.fromPort, 0.08), fb = portPoint(p, B, c.toPort, 0.08)
   const rA = A.rackId ? deviceById(p, A.rackId) : undefined
   const rB = B.rackId ? deviceById(p, B.rackId) : undefined
-  if (rA && rA === rB) return [a, fa, rackSide(p, rA, fa[1]), rackSide(p, rA, fb[1]), fb, b]
+  const sr = (rA && rA === rB) ? rA : rA && rA.id === B.id ? rA : rB && rB.id === A.id ? rB : undefined
+  if (sr) {
+    const fx = Math.sin(sr.rotY), fz = Math.cos(sr.rotY)
+    const fa = portPoint(p, A, c.fromPort, 0.025), fb = portPoint(p, B, c.toPort, 0.025)
+    const bow = 0.04 + Math.min(0.08, Math.abs(fa[1] - fb[1]) * 0.25)
+    const mid: Vec3 = [(fa[0] + fb[0]) / 2 + fx * bow, Math.min(fa[1], fb[1]) - 0.015, (fa[2] + fb[2]) / 2 + fz * bow]
+    return [a, ...bezier(fa, mid, fb), b]
+  }
+  const fa = portPoint(p, A, c.fromPort, 0.08), fb = portPoint(p, B, c.toPort, 0.08)
   const t = p.trayHeight
   const chain = (pt: Vec3, f: Vec3, r?: Device): Vec3[] => {
     const out: Vec3[] = [pt, f]
@@ -83,8 +186,13 @@ export function connPoints(p: Project, c: Conn): Vec3[] {
   const ca = chain(a, fa, rA), cb = chain(b, fb, rB).reverse()
   const ea = ca[ca.length - 1], eb = cb[0]
   const ty = Math.max(ea[1], eb[1])
+  const along = wallRoute(p, ea, eb, ty)
+  if (along) return [...ca.slice(0, -1), [ea[0], ty, ea[2]], ...along, [eb[0], ty, eb[2]], ...cb.slice(1)]
   return [...ca.slice(0, -1), [ea[0], ty, ea[2]], [eb[0], ty, ea[2]], [eb[0], ty, eb[2]], ...cb.slice(1)]
 }
+
+/** Largos comerciales de latiguillo (m). */
+export const PATCH_SIZES = [0.3, 0.5, 1, 1.5, 2, 3, 5]
 
 export function pathLen(pts: Vec3[]) {
   let L = 0
@@ -94,13 +202,13 @@ export function pathLen(pts: Vec3[]) {
   return L
 }
 
-/** Longitud de cable a comprar: recorrido + 10% de holgura (o +0.5 m dentro del mismo rack). */
+/** Longitud de cable a comprar: recorrido + 10% de holgura; dentro del mismo rack, el latiguillo comercial que alcanza. */
 export function connLength(p: Project, c: Conn) {
   const pts = connPoints(p, c)
   const L = pathLen(pts)
   if (c.cable === 'radio') return L
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
-  if (A && B && sameRack(A, B)) return L + 0.3
+  if (A && B && sameRack(A, B)) return PATCH_SIZES.find((x) => x >= L + 0.05) ?? Math.ceil(L)
   return L * 1.1
 }
 
@@ -147,22 +255,46 @@ export function snapPoint(p: Project, x: number, z: number, from: Vec2 | null, o
   return [sx, sz]
 }
 
-export function freeU(p: Project, rack: Device, t: DeviceType, selfId?: string): number {
-  const rt = typeOf(p, rack.typeId)
-  const total = Math.floor((rt.h - 0.12) / U)
-  const used = new Set<number>()
+/** Unidades (U) que ocupa un equipo. */
+export const uSize = (t: DeviceType) => Math.max(1, Math.ceil(t.h / U - 0.01))
+
+/** Unidades útiles del rack. */
+export function rackUnits(p: Project, rack: Device) {
+  return Math.floor((typeOf(p, rack.typeId).h - 0.12) / U)
+}
+
+/** Mapa U → equipo que la ocupa. */
+export function rackMap(p: Project, rack: Device, selfId?: string): Map<number, Device> {
+  const m = new Map<number, Device>()
   for (const d of p.devices) {
     if (d.rackId !== rack.id || d.id === selfId) continue
-    const n = Math.max(1, Math.ceil(typeOf(p, d.typeId).h / U - 0.01))
-    for (let i = 0; i < n; i++) used.add((d.u ?? 1) + i)
+    const n = uSize(typeOf(p, d.typeId))
+    for (let i = 0; i < n; i++) m.set((d.u ?? 1) + i, d)
   }
-  const need = Math.max(1, Math.ceil(t.h / U - 0.01))
-  for (let u = total - need + 1; u >= 1; u--) {
-    let ok = true
-    for (let i = 0; i < need; i++) if (used.has(u + i)) ok = false
-    if (ok) return u
-  }
-  return 1
+  return m
+}
+
+/** ¿Cabe el equipo t en la posición u del rack? */
+export function fitsAt(p: Project, rack: Device, t: DeviceType, u: number, selfId?: string) {
+  const total = rackUnits(p, rack), need = uSize(t), used = rackMap(p, rack, selfId)
+  if (u < 1 || u + need - 1 > total) return false
+  for (let i = 0; i < need; i++) if (used.has(u + i)) return false
+  return true
+}
+
+/** U libre más cercana a `want` (o la más alta libre). null si el rack está lleno. */
+export function freeU(p: Project, rack: Device, t: DeviceType, selfId?: string, want?: number): number | null {
+  const total = rackUnits(p, rack)
+  const cand: number[] = []
+  for (let u = 1; u <= total; u++) if (fitsAt(p, rack, t, u, selfId)) cand.push(u)
+  if (!cand.length) return null
+  if (want === undefined) return cand[cand.length - 1]
+  return cand.reduce((b, u) => (Math.abs(u - want) < Math.abs(b - want) ? u : b))
+}
+
+/** U del rack a la altura y (m). */
+export function uAtHeight(p: Project, rack: Device, y: number) {
+  return Math.max(1, Math.min(rackUnits(p, rack), Math.floor((y - rack.pos[1] - 0.1) / U) + 1))
 }
 
 export const fmtM = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`)
@@ -215,20 +347,21 @@ export function snapWall(p: Project, x: number, z: number, from: Vec2 | null, st
     }
   }
 
-  // 3) ángulo + largo, o cuadrícula
-  let q: Vec2
+  // 3) ángulo recto o 45° con largo múltiplo del paso; si no, intersección de la cuadrícula.
+  //    Así cada punto queda siempre sobre la cuadrícula (nunca unos centímetros al lado).
+  let q: Vec2 = [snap(x, step), snap(z, step)]
   if (from) {
     const dx = x - from[0], dz = z - from[1]
-    let ang = Math.atan2(dz, dx)
-    const step45 = Math.PI / 4
-    const snapped = Math.round(ang / step45) * step45
-    if (Math.abs(snapped - ang) < (8 * Math.PI) / 180) ang = snapped
-    const L = Math.max(step, Math.round(Math.hypot(dx, dz) / step) * step)
-    q = [from[0] + Math.cos(ang) * L, from[1] + Math.sin(ang) * L]
-    q = [+q[0].toFixed(3), +q[1].toFixed(3)]
-  } else {
-    q = [snap(x, step), snap(z, step)]
+    const ang = Math.atan2(dz, dx)
+    const k = Math.round(ang / (Math.PI / 4))
+    if (Math.abs(k * (Math.PI / 4) - ang) < (8 * Math.PI) / 180) {
+      const ux = Math.round(Math.cos(k * (Math.PI / 4))), uz = Math.round(Math.sin(k * (Math.PI / 4)))
+      // proyección sobre la dirección y redondeo de cada componente al paso
+      const n = Math.max(1, Math.round((ux && uz ? (Math.abs(dx) + Math.abs(dz)) / 2 : Math.abs(ux ? dx : dz)) / step))
+      q = [from[0] + ux * n * step, from[1] + uz * n * step]
+    }
   }
+  q = [+q[0].toFixed(3), +q[1].toFixed(3)]
 
   // 4) alineación con extremos existentes (guías)
   const guides: [Vec2, Vec2][] = []
@@ -276,3 +409,27 @@ export function rackAt(p: Project, x: number, z: number, selfId?: string): Devic
     return t.kind === 'rack' && Math.hypot(d.pos[0] - x, d.pos[2] - z) < Math.max(t.w, t.d) / 2 + 0.25
   })
 }
+
+/* ---------- Recintos ---------- */
+
+export interface Box { x0: number; x1: number; z0: number; z1: number; h: number }
+
+/** Agrupa los muros conectados (edificios) y devuelve el rectángulo que ocupa cada grupo. */
+export function buildingBoxes(walls: Wall[]): Box[] {
+  const n = walls.length
+  const parent = walls.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++)
+      if (segHit(walls[i].a, walls[i].b, walls[j].a, walls[j].b) !== null) parent[find(i)] = find(j)
+  const groups = new Map<number, Wall[]>()
+  walls.forEach((w, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), w]) })
+  const out: Box[] = []
+  for (const g of groups.values()) {
+    if (g.length < 3) continue
+    const xs = g.flatMap((w) => [w.a[0], w.b[0]]), zs = g.flatMap((w) => [w.a[1], w.b[1]])
+    out.push({ x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), h: Math.max(...g.map((w) => w.height)) })
+  }
+  return out
+}
+

@@ -2,7 +2,7 @@ import { Edges, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } fro
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { choosePort, deviceClick, focusDevice, groundClick, groundHover, startDrag } from './actions'
+import { choosePort, deviceClick, focusDevice, groundClick, groundHover, placeOnDevice, startDrag } from './actions'
 import { CABLES } from './catalog'
 import { connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
 import { useStore } from './store'
@@ -10,10 +10,10 @@ import { frontTex, topTex } from './textures'
 import type { Building, Conn, Device, DeviceType, Floor, Vec2, Vec3, Wall } from './types'
 import { computeHeat, listAps } from './wifi'
 import { FloorCeiling } from './Rooms'
-import { DeskModel, DomeModel, MonitorModel, MountExtras, RackModel, ShelfModel } from './Models'
+import { DeskModel, DomeModel, Lights, MonitorModel, MountExtras, OrganizerModel, PortLeds, RackModel, ShelfModel } from './Models'
 import { cableColor, hasPanel, portLayout, usedPorts } from './ports'
 import { Projector } from './Labels'
-import { AdaptiveGrid, CameraView, DragController, FocusController, NavBridge, navApi, RotateGizmo, WallHandles } from './Tools3D'
+import { AdaptiveGrid, CameraView, DragController, FocusController, NavBridge, navApi, PickBridge, pickApi, RotateGizmo, WallHandles } from './Tools3D'
 
 const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
 
@@ -24,7 +24,16 @@ function Ground() {
       rotation-x={-Math.PI / 2}
       position-y={level}
       onPointerMove={(e) => groundHover(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
-      onClick={(e) => isClick(e) && groundClick(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
+      onClick={(e) => {
+        if (!isClick(e)) return
+        const tl = useStore.getState().tool
+        if (tl.t === 'place') {
+          // lo que hay bajo el cursor (un rack aunque se apunte a su interior vacío) tiene prioridad sobre el piso
+          const hit = pickApi.at(e.nativeEvent.clientX, e.nativeEvent.clientY)
+          if (hit?.devId) return placeOnDevice(tl.typeId, hit.devId, hit.point)
+        }
+        groundClick(e.point.x, e.point.z, e.nativeEvent.shiftKey)
+      }}
       onDoubleClick={(e) => { if (useStore.getState().tool.t === 'select') navApi.goTo(e.point.x, e.point.z) }}
     >
       <planeGeometry args={[4000, 4000]} />
@@ -59,9 +68,10 @@ function WallMesh({ w }: { w: Wall }) {
   )
 }
 
-function makeMats(t: DeviceType, used: Map<number, string>): THREE.Material[] {
+function makeMats(t: DeviceType, used: Map<number, string>, racked = false): THREE.Material[] {
   const side = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.55, metalness: 0.25 })
-  const ft = frontTex(t, used), tt = topTex(t)
+  // dentro de un rack la tapa es metálica lisa (el símbolo solo hace falta en la planta 2D)
+  const ft = frontTex(t, used), tt = racked ? null : topTex(t)
   const front = ft ? new THREE.MeshStandardMaterial({ map: ft, roughness: 0.5 }) : side
   const top = tt ? new THREE.MeshStandardMaterial({ map: tt, roughness: 0.6 }) : side
   if (t.kind === 'ap') return [side, top, side]
@@ -78,16 +88,20 @@ function DeviceObj({ d }: { d: Device }) {
   const usedSig = [...usedPorts(project, d.id)].map(([k, c]) => `${k}:${c.cable}`).join(',')
   const glass = useStore((s) => s.show.glass)
   const openRack = useStore((s) => s.openRack)
+  const view = useStore((s) => s.view)
+  const racked = !!d.rackId && view === '3d'
   const mats = useMemo(() => {
     const used = new Map<number, string>()
     for (const part of usedSig ? usedSig.split(',') : []) { const [k, cb] = part.split(':'); used.set(+k, cableColor(cb as never)) }
-    return makeMats(t, used)
-  }, [t, usedSig])
+    return makeMats(t, used, racked)
+  }, [t, usedSig, racked])
   const hl = pending ? '#e879f9' : '#f97316'
 
   const handlers = {
     onClick: (e: ThreeEvent<MouseEvent>) => {
-      const tool = useStore.getState().tool.t
+      const tl = useStore.getState().tool
+      if (tl.t === 'place' && isClick(e)) { e.stopPropagation(); return placeOnDevice(tl.typeId, d.id, e.point) }
+      const tool = tl.t
       if (!isClick(e) || (tool !== 'select' && tool !== 'connect')) return
       e.stopPropagation()
       // en modo Conectar, un clic sobre un puerto del frente lo elige directamente
@@ -109,6 +123,8 @@ function DeviceObj({ d }: { d: Device }) {
   let body: React.ReactNode
   if (t.kind === 'rack') {
     body = <group {...handlers}><RackModel t={t} highlight={selected || pending} hl={hl} glass={glass} open={openRack === d.id} /></group>
+  } else if (t.kind === 'organizer') {
+    body = <group {...handlers}><OrganizerModel t={t} />{(selected || pending) && <mesh position-y={t.h / 2}><boxGeometry args={[t.w, t.h, t.d]} /><meshBasicMaterial visible={false} /><Edges color={hl} /></mesh>}</group>
   } else if (t.kind === 'shelf') {
     body = <group {...handlers}><ShelfModel t={t} />{(selected || pending) && <mesh position-y={t.h / 2}><boxGeometry args={[t.w, t.h, t.d]} /><meshBasicMaterial visible={false} /><Edges color={hl} /></mesh>}</group>
   } else if (t.kind === 'desk') {
@@ -165,8 +181,9 @@ function DeviceObj({ d }: { d: Device }) {
 
   const rack = d.rackId ? project.devices.find((v) => v.id === d.rackId) : undefined
   return (
-    <group position={pos} rotation-y={rotY}>
+    <group position={pos} rotation-y={rotY} userData={{ devId: d.id }}>
       {body}
+      {usedSig && hasPanel(t) && <PortLeds t={t} used={usedSig} />}
       {rack && t.kind !== 'shelf' && <MountExtras t={t} mount={d.mount ?? 'bandeja'} rackDepth={typeOf(project, rack.typeId).d} />}
     </group>
   )
@@ -354,7 +371,7 @@ function DrawPreview() {
   const floorPts = useStore.getState().floorPts
   const drawKind = useStore.getState().drawKind
   const level = useStore.getState().level
-  if (tool === 'wall' && drawKind === 'piso' && floorPts.length) {
+  if (tool === 'wall' && drawKind !== 'muro' && floorPts.length) {
     const pts = [...floorPts, hover].map(([x, z]) => [x, level + 0.06, z] as Vec3)
     return (
       <>
@@ -391,7 +408,7 @@ function DrawPreview() {
 
 function Cameras() {
   const view = useStore((s) => s.view)
-  const dragging = useStore((s) => !!(s.dragging || s.rotating || s.dragEnd))
+  const dragging = useStore((s) => !!(s.dragging || s.rotating || s.dragEnd || s.lightDrag))
   return view === '2d' ? (
     <>
       <OrthographicCamera makeDefault position={[12, 100, 0.001]} zoom={18} near={0.1} far={1000} />
@@ -446,6 +463,15 @@ function BuildingMesh({ b }: { b: Building }) {
 
 function FloorMesh({ f }: { f: Floor }) {
   const selected = useStore((s) => s.selected === f.id)
+  const glass = useStore((s) => s.show.glass)
+  const mat = useRef<THREE.MeshStandardMaterial>(null)
+  // un techo visto desde arriba se vuelve translúcido para ver lo que hay dentro
+  useFrame(({ camera }) => {
+    if (!f.ceiling || !mat.current) return
+    const above = camera.position.y > f.y
+    const o = glass ? 0.25 : above ? 0.18 : 1
+    if (mat.current.opacity !== o) { mat.current.opacity = o; mat.current.depthWrite = o === 1 }
+  })
   const geo = useMemo(() => {
     const sh = new THREE.Shape(f.pts.map(([x, z]) => new THREE.Vector2(x, -z)))
     const g = new THREE.ExtrudeGeometry(sh, { depth: f.thickness, bevelEnabled: false })
@@ -459,7 +485,8 @@ function FloorMesh({ f }: { f: Floor }) {
         e.stopPropagation()
         useStore.getState().set({ selected: f.id })
       }}>
-      <meshStandardMaterial color={selected ? '#fdba74' : '#8b8f96'} roughness={0.95} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+      <meshStandardMaterial ref={mat} color={selected ? '#fdba74' : f.ceiling ? '#cbd5e1' : '#8b8f96'} roughness={0.95} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
+        transparent={!!f.ceiling} opacity={f.ceiling && glass ? 0.25 : 1} depthWrite={!(f.ceiling && glass)} />
       <Edges color={selected ? '#f97316' : '#5b6068'} />
     </mesh>
   )
@@ -481,6 +508,7 @@ function Contents() {
       {show.cones && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'camera' && d.showCoverage !== false).map((d) => <CameraView key={'v' + d.id} d={d} t={typeOf(project, d.typeId)} />)}
       {project.ground && <GroundImage />}
       <FloorCeiling />
+      {view === '3d' && <Lights />}
       {(project.buildings ?? []).map((b) => <BuildingMesh key={b.id} b={b} />)}
     </>
   )
@@ -489,7 +517,7 @@ function Contents() {
 export default function Scene() {
   const hasGround = useStore((s) => !!s.project.ground)
   useEffect(() => {
-    const up = () => { const s = useStore.getState(); if (s.dragging || s.rotating || s.dragEnd) s.set({ dragging: null, rotating: null, dragEnd: null }) }
+    const up = () => { const s = useStore.getState(); if (s.dragging || s.rotating || s.dragEnd || s.lightDrag) s.set({ dragging: null, rotating: null, dragEnd: null, lightDrag: null }) }
     window.addEventListener('pointerup', up)
     return () => window.removeEventListener('pointerup', up)
   }, [])
@@ -513,6 +541,7 @@ export default function Scene() {
       <FocusController />
       <DragController />
       <NavBridge />
+      <PickBridge />
       <WallHandles />
     </Canvas>
   )

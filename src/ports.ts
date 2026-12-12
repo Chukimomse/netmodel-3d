@@ -12,7 +12,10 @@ export function portsOf(t: DeviceType): Port[] {
     case 'ptp': return [{ name: 'ETH (PoE)', kind: 'rj45' }]
     case 'desk': return t.shape === 'plain' ? [] : [{ name: 'PC · ETH', kind: 'rj45' }]
     case 'ups': return [{ name: 'Gestión', kind: 'rj45' }]
-    case 'monitor': return []
+    case 'monitor': case 'organizer': case 'light': return []
+    case 'minipc': return [{ name: 'ETH', kind: 'rj45' }]
+    case 'server': return [{ name: 'Gestión (iDRAC/iLO)', kind: 'rj45' }, ...Array.from({ length: t.ports ?? 2 }, (_, i) => ({ name: `NIC${i + 1}`, kind: 'rj45' as const })),
+      ...Array.from({ length: t.sfp ?? 0 }, (_, i) => ({ name: `SFP${i + 1}`, kind: 'sfp' as const }))]
     case 'nvr': return [{ name: 'LAN', kind: 'rj45' }, ...Array.from({ length: (t.ports ?? 9) - 1 }, (_, i) => ({ name: `CH${i + 1}`, kind: 'rj45' as const }))]
     case 'rack': case 'shelf': return []
     case 'router': {
@@ -28,7 +31,7 @@ export function portsOf(t: DeviceType): Port[] {
   }
 }
 
-export const hasPanel = (t: DeviceType) => t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups' || t.kind === 'custom'
+export const hasPanel = (t: DeviceType) => t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups' || t.kind === 'server' || t.kind === 'custom'
 
 /**
  * Posición de cada puerto en la cara frontal, en fracción del ancho (u) y del alto (v, desde arriba).
@@ -39,16 +42,17 @@ export function portLayout(t: DeviceType) {
   const nr = ports.filter((p) => p.kind === 'rj45').length
   const ns = ports.length - nr
   const rows = nr > 12 ? 2 : 1
+  const vh = t.kind === 'server' ? Math.min(0.8, (0.045 / t.h) * 0.8) : 0.8
   const rc = Math.ceil(nr / rows), sc = Math.ceil(ns / rows)
   const cols = rc + sc + (ns ? 0.6 : 0)
-  const x0 = t.kind === 'ups' ? 0.88 : 0.3, area = t.kind === 'ups' ? 0.08 : 0.67
+  const x0 = t.kind === 'ups' ? 0.88 : t.kind === 'server' ? 0.66 : 0.3, area = t.kind === 'ups' ? 0.08 : t.kind === 'server' ? 0.28 : 0.67
   const cw = area / Math.max(cols, 1)
-  const rh = 0.8 / rows
+  const rh = vh / rows
   return ports.map((p, i) => {
     const j = p.kind === 'rj45' ? i : i - nr
     const col = Math.floor(j / rows) + (p.kind === 'sfp' ? rc + 0.6 : 0)
     const row = j % rows
-    return { ...p, u: x0 + (col + 0.5) * cw, v: 0.1 + (row + 0.5) * rh, w: cw * 0.78, h: rh * 0.72 }
+    return { ...p, u: x0 + (col + 0.5) * cw, v: (t.kind === 'server' ? 1 - vh - 0.1 : 0.1) + (row + 0.5) * rh, w: cw * 0.78, h: rh * 0.72 }
   })
 }
 
@@ -84,6 +88,7 @@ export function portPoint(p: Project, d: Device, port?: number, out = 0): Vec3 {
   } else if (t.kind === 'ap') { ly = t.h / 2; lz = 0 }
   else if (t.kind === 'camera' || t.kind === 'ptp') { lz = -t.d / 2 - out }
   else if (t.kind === 'desk') { lx = t.w * 0.38; ly = 0.05; lz = -t.d / 2 + 0.05 }
+  else if (t.kind === 'minipc') { lz = -t.d / 2 - out }
   const s = Math.sin(rotY), c = Math.cos(rotY)
   return [pos[0] + lx * c + lz * s, pos[1] + ly, pos[2] - lx * s + lz * c]
 }

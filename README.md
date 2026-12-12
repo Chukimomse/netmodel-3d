@@ -29,6 +29,14 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 - Mapa de calor Wi‑Fi (modelo log‑distancia + pérdida por muro), pulso animado y rayos
 - Plano de fondo a escala (subir imagen). El selector de mapa satelital (`src/MapPicker.tsx`) está desactivado por ahora
 - Guardar / abrir en JSON, lista de materiales copiable a Excel
+- Arrastrar equipos desde la librería a la escena: si se sueltan sobre un rack (aunque sea en su interior vacío) se montan en la U apuntada; rack lleno = aviso con recomendación de rack más grande
+- Mapa de posiciones U en el panel derecho para mover un equipo a otra U
+- Accesorios de rack (patch panel 24/48, ODF, organizadores 1U/2U), servidores 1U/2U/4U y mini PC
+- Superficies válidas de montaje (`src/mounting.ts`): AP en techo o muro, cámara bullet en muro, rack en piso o muro, equipos de 19" en rack/escritorio/piso
+- Latiguillos cortos dentro del mismo rack (largo comercial), cables por el muro más cercano siguiendo las esquinas, LED de actividad que parpadean en puertos conectados
+- Dibujar: menú Muro / Piso / Techo; los puntos caen siempre en la cuadrícula; losas y techos apoyados sobre los muros; el techo agrega luces movibles y se vuelve translúcido visto desde arriba
+- Joystick de navegación (solo actúa al arrastrar dentro del círculo) y Esc suelta cualquier herramienta
+- Etiquetas que no se enciman: al alejar se ocultan las que chocan y reaparecen al acercar
 
 ## Estructura
 - `src/types.ts` – modelo de datos del proyecto (muros, equipos, conexiones)
@@ -44,8 +52,10 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 - `src/ports.ts` – puertos de cada equipo, asignación automática y recomendaciones
 - `src/Models.tsx` – modelos 3D de rack, bandeja, montaje y escritorio
 - `src/Rooms.tsx` – piso y techo por edificio
-- `src/Labels.tsx` – etiquetas de tamaño fijo sobre el lienzo
+- `src/Labels.tsx` – etiquetas de tamaño fijo sobre el lienzo, sin encimarse
+- `src/mounting.ts` – reglas de montaje (rack, muro, techo, piso, escritorio)
+- `src/Joystick.tsx` – joystick de navegación
 - `src/Panels.tsx` – paneles: herramientas, propiedades, materiales, guardar/abrir
 
 ## Atajos
-V seleccionar · W muro · C conectar · R girar 90° (Shift+R al revés) · F centrar · 2 / 3 cambiar vista · Supr borrar · Esc cancelar · Ctrl+Z / Ctrl+Y
+V seleccionar · W muro · C conectar · R girar 90° (Shift+R al revés) · F centrar · 2 / 3 cambiar vista · Supr borrar · Esc soltar la herramienta · Ctrl+Z / Ctrl+Y

@@ -130,3 +130,39 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .navpad{position:absolute;right:10px;bottom:44px;display:grid;grid-template-columns:repeat(3,36px);gap:4px;z-index:6;background:rgba(14,17,22,.75);padding:6px;border-radius:10px;border:1px solid var(--line)}
 .navpad button{min-height:36px;padding:0;font-size:15px}
 .mk .nm{pointer-events:none}
+
+/* etiquetas que se enciman: se ocultan hasta acercarse */
+.mk.cull .nm{visibility:hidden}
+.tag.cull,.clbl.cull{visibility:hidden}
+.tag.sel,.mk.sel .nm{z-index:2}
+.tool.drawsel{display:flex;align-items:center;gap:6px;padding:0 11px 0 0;background:#1d2430;border:1px solid var(--line);border-radius:8px;min-height:34px}
+.tool.drawsel select{flex:1;background:transparent;border:0;padding:7px 11px;cursor:pointer;width:auto}
+.tool.drawsel select option{background:#161b22;color:#e5e7eb}
+.tool.drawsel.on{border-color:var(--acc);background:#2a1a0e}
+/* joystick de navegación */
+.joy{position:absolute;right:12px;bottom:44px;z-index:6;display:flex;align-items:flex-end;gap:6px;user-select:none}
+.joy-base{position:relative;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle,#1b222d 0,#121821 70%);border:2px solid #dc2626;box-shadow:0 4px 14px rgba(0,0,0,.5);touch-action:none;cursor:grab}
+.joy-base:active{cursor:grabbing}
+.joy-base span{position:absolute;font-size:9px;color:#64748b;pointer-events:none}
+.joy-n{top:5px;left:50%;transform:translateX(-50%)}.joy-s{bottom:5px;left:50%;transform:translateX(-50%)}
+.joy-w{left:6px;top:50%;transform:translateY(-50%)}.joy-e{right:6px;top:50%;transform:translateY(-50%)}
+.joy-knob{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fca5a5,#dc2626 60%,#991b1b);box-shadow:0 2px 8px rgba(0,0,0,.6);pointer-events:none;transition:transform .12s ease-out}
+.joy-base:active .joy-knob{transition:none}
+.joy-side{display:grid;gap:3px;background:rgba(14,17,22,.75);padding:4px;border-radius:9px;border:1px solid var(--line)}
+.joy-side button{min-height:26px;width:28px;padding:0;font-size:13px}
+/* aviso de herramienta y avisos */
+.toolhint{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:6;font-size:12px;color:#cbd5e1;background:rgba(14,17,22,.8);border:1px solid var(--line);border-radius:999px;padding:3px 12px;pointer-events:none}
+.toolhint kbd{color:#fdba74;border-color:#7c2d12;margin:0 2px}
+.notice{position:absolute;top:44px;left:50%;transform:translateX(-50%);z-index:7;max-width:520px;font-size:13px;background:#1f2937;border:1px solid #f59e0b;color:#fde68a;border-radius:9px;padding:7px 14px;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+.stage.dropping{outline:2px dashed var(--acc);outline-offset:-4px}
+/* mapa de posiciones U del rack */
+.rackmap{margin:8px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.rmh{display:flex;justify-content:space-between;padding:5px 8px;background:#11161d;font-size:12px}.rmh span{color:var(--mut)}
+.rml{max-height:240px;overflow:auto;display:flex;flex-direction:column}
+.ru{flex-shrink:0;display:flex;gap:8px;align-items:center;min-height:0;height:20px;padding:0 8px;border:0;border-top:1px solid #1b222c;border-radius:0;background:#0f141b;font-size:11px;text-align:left}
+.ru em{width:30px;color:var(--mut);font-style:normal}
+.ru.occ{background:#1e293b}.ru.occ span{color:#cbd5e1}
+.ru.mine{background:#3b1d0b}.ru.mine span{color:#fdba74}
+.ru.fit span{color:#4ade80;opacity:0;transition:opacity .1s}.ru.fit:hover span{opacity:1}
+.ru.fit:hover{background:#14301f}
+.ru:disabled{opacity:1}

@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react'
-import { centerAll, finishFloor, removeSelected, rotateSelected } from './actions'
+import { centerAll, finishFloor, placeDevice, placeOnDevice, removeSelected, rotateSelected } from './actions'
+import Joystick from './Joystick'
 import { OpenModal, LeftPanel, RightPanel, SaveModal, TopBar } from './Panels'
 import Scene from './Scene'
-import { navApi } from './Tools3D'
+import { navApi, pickApi } from './Tools3D'
 import { Labels } from './Labels'
 import MapPicker from './MapPicker'
 import { bestRssi, listAps, quality } from './wifi'
 import { useStore } from './store'
 
+const TOOL_NAME: Record<string, string> = { muro: 'Dibujando muro', piso: 'Dibujando piso', techo: 'Dibujando techo', connect: 'Conectando equipos', place: 'Colocando equipo' }
+
 const HINT: Record<string, string> = {
   select: 'Clic selecciona · arrastra para mover · doble clic en el piso te lleva ahí · doble clic en un rack lo abre · R gira · Supr borra',
-  wall: 'Clic para empezar y clic en cada esquina · se pega a extremos y muros · Shift = libre · Esc termina',
+  wall: 'Clic para empezar y clic en cada esquina · los puntos caen en la cuadrícula · Shift = libre',
   connect: 'Clic en el equipo de origen y luego en el de destino · los puertos se asignan solos',
-  place: 'Clic en el plano para colocar · si es de rack, clic sobre un rack para montarlo · Esc para terminar',
+  place: 'Clic en el plano para colocar · si es de rack, clic sobre el rack a la altura deseada para montarlo ahí',
 }
 
 export default function App() {
@@ -24,6 +27,14 @@ export default function App() {
   const coverage = useStore((s) => s.show.coverage)
   const wallBlock = useStore((s) => s.wallBlock && !!s.dragging)
   const project = useStore((s) => s.project)
+  const drawKind = useStore((s) => s.drawKind)
+  const notice = useStore((s) => s.notice)
+  const [dropping, setDropping] = useState(false)
+  useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => useStore.getState().set({ notice: null }), 4500)
+    return () => clearTimeout(id)
+  }, [notice])
   const sig = coverage && hover ? bestRssi(listAps(project), hover[0], hover[1], project.walls) : -Infinity
 
   useEffect(() => {
@@ -36,8 +47,9 @@ export default function App() {
       else if (e.key === 'Delete' || e.key === 'Backspace') removeSelected()
       else if (e.key === 'Enter' && s.floorPts.length) finishFloor()
       else if (e.key === 'Escape') {
-        if (s.wallStart || s.pendingFrom || s.floorPts.length || s.portPick) s.set({ wallStart: null, pendingFrom: null, floorPts: [], portPick: null })
-        else s.set({ tool: { t: 'select' }, selected: null })
+        // Esc siempre suelta la herramienta (y cancela lo que estaba a medio hacer)
+        if (s.tool.t !== 'select' || s.wallStart || s.pendingFrom || s.floorPts.length || s.portPick) s.set({ tool: { t: 'select' }, wallStart: null, pendingFrom: null, pendingPort: undefined, floorPts: [], portPick: null, hover: null })
+        else s.set({ selected: null, openRack: null })
       }
       else if (e.ctrlKey || e.metaKey || e.altKey) return
       else if (e.key === 'v') s.set({ tool: { t: 'select' }, wallStart: null, pendingFrom: null })
@@ -60,7 +72,20 @@ export default function App() {
     <div className="app">
       <TopBar onSave={() => setModal('save')} onOpen={() => setModal('open')} onMap={() => setModal('map')} />
       <LeftPanel />
-      <main className={'stage tool-' + tool + (dragging ? ' dragging' : '') + ' v' + view}>
+      <main className={'stage tool-' + tool + (dragging ? ' dragging' : '') + (dropping ? ' dropping' : '') + ' v' + view}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('text/netmodel-type')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (!dropping) setDropping(true) } }}
+        onDragLeave={() => setDropping(false)}
+        onDrop={(e) => {
+          setDropping(false)
+          const typeId = e.dataTransfer.getData('text/netmodel-type')
+          if (!typeId) return
+          e.preventDefault()
+          // se detecta lo que hay bajo el cursor: si es un rack, el equipo se monta en él a esa altura
+          const hit = pickApi.at(e.clientX, e.clientY)
+          if (!hit) return
+          if (hit.devId) placeOnDevice(typeId, hit.devId, hit.point)
+          else placeDevice(typeId, hit.point.x, hit.point.z)
+        }}>
         <Scene />
         <Labels />
         <div className="status">
@@ -68,17 +93,9 @@ export default function App() {
           <span>{view === '2d' ? 'Arrastra para desplazar · rueda para zoom' : 'Arrastra para girar · clic derecho para desplazar · rueda para zoom'}</span>
           {hover && <span className="xy">{sig > -90 ? `Wi‑Fi ${sig.toFixed(0)} dBm (${quality(sig)}) · ` : ''}X {hover[0].toFixed(2)} · Z {hover[1].toFixed(2)} m</span>}
         </div>
-        <div className="navpad" aria-label="Navegación">
-          <button onClick={() => navApi.orbit(0.35)} title="Girar a la izquierda">⟲</button>
-          <button onClick={() => navApi.pan(0, 1)} title="Avanzar (↑)">▲</button>
-          <button onClick={() => navApi.orbit(-0.35)} title="Girar a la derecha">⟳</button>
-          <button onClick={() => navApi.pan(-1, 0)} title="Izquierda (←)">◀</button>
-          <button onClick={centerAll} title="Centrar (F)">◎</button>
-          <button onClick={() => navApi.pan(1, 0)} title="Derecha (→)">▶</button>
-          <button onClick={() => navApi.zoom(1.35)} title="Alejar">－</button>
-          <button onClick={() => navApi.pan(0, -1)} title="Retroceder (↓)">▼</button>
-          <button onClick={() => navApi.zoom(0.74)} title="Acercar">＋</button>
-        </div>
+        <Joystick />
+        {tool !== 'select' && <div className="toolhint">{TOOL_NAME[tool === 'wall' ? drawKind : tool]} · <kbd>Esc</kbd> para soltar la herramienta</div>}
+        {notice && <div className="notice" key={notice.n}>{notice.msg}</div>}
         {wallBlock && <div className="toast">El muro detuvo el equipo. Suelta y vuelve a arrastrar para atravesarlo.</div>}
         {coverage && (
           <div className="legend">

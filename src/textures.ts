@@ -39,7 +39,7 @@ function drawPorts(c: CanvasRenderingContext2D, W: number, H: number, t: DeviceT
   c.fillStyle = 'rgba(255,255,255,.85)'
   c.font = `bold ${Math.round(H * 0.26)}px system-ui, sans-serif`
   c.textBaseline = 'middle'
-  c.fillText(t.name.slice(0, 20), W * 0.05, H * 0.5)
+  if (t.kind !== 'server') c.fillText(t.name.slice(0, 20), W * 0.05, H * 0.5)
   for (const [i, L] of portLayout(t).entries()) {
     const x = (L.u - L.w / 2) * W, y = (L.v - L.h / 2) * H, w = L.w * W, h = L.h * H
     const plug = used.get(i)
@@ -63,6 +63,18 @@ function drawPorts(c: CanvasRenderingContext2D, W: number, H: number, t: DeviceT
     c.fillStyle = '#7dd3fc'; c.font = `bold ${Math.round(H * 0.3)}px monospace`; c.fillText('230V 100%', W * 0.625, H * 0.5)
     c.fillStyle = '#22c55e'; c.beginPath(); c.arc(W * 0.82, H * 0.5, H * 0.1, 0, Math.PI * 2); c.fill()
   }
+  if (t.kind === 'server') {
+    // bahías de discos a la izquierda, botón de encendido
+    const rowsN = Math.max(1, Math.round(t.h / 0.0445))
+    const bw = W * 0.07, bh = (H * 0.84) / rowsN
+    for (let r = 0; r < rowsN; r++) for (let k = 0; k < 6; k++) {
+      const x = W * 0.05 + k * (bw + W * 0.008), y = H * 0.08 + r * bh
+      c.fillStyle = '#0b0e12'; c.fillRect(x, y + bh * 0.08, bw, bh * 0.84)
+      c.fillStyle = '#3f4652'; c.fillRect(x + bw * 0.06, y + bh * 0.2, bw * 0.88, bh * 0.6)
+      c.fillStyle = '#22c55e'; c.fillRect(x + bw * 0.78, y + bh * 0.3, bw * 0.1, bh * 0.14)
+    }
+    c.fillStyle = '#38bdf8'; c.beginPath(); c.arc(W * 0.6, H * 0.5, Math.min(H * 0.12, 14), 0, Math.PI * 2); c.fill()
+  }
   if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'nvr') {
     for (let i = 0; i < 3; i++) {
       c.fillStyle = i ? '#22c55e' : '#38bdf8'
@@ -74,7 +86,7 @@ function drawPorts(c: CanvasRenderingContext2D, W: number, H: number, t: DeviceT
 /** Textura de la cara frontal (+Z). */
 export function frontTex(t: DeviceType, used: Map<number, string> = new Map()): THREE.Texture | null {
   if (t.image) return imageTex(t.image)
-  if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups') {
+  if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups' || t.kind === 'server') {
     const W = 1024, H = Math.max(96, Math.min(1024, Math.round((W * t.h) / t.w)))
     const sig = [...used].map(([k, v]) => k + v).join(',')
     return canvasTex(`f:${t.id}:${t.color}:${sig}`, W, H, (c) => drawPorts(c, W, H, t, used))

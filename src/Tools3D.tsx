@@ -26,6 +26,7 @@ const STEPS = [0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 250]
 /** Elige el tamaño de celda según el zoom para que las líneas nunca queden a menos de ~14 px. */
 export function AdaptiveGrid({ visible }: { visible: boolean }) {
   const { camera, size, controls } = useThree()
+  const level = useStore((s) => s.level)
   const mat = useMemo(() => new THREE.ShaderMaterial({
     vertexShader: gridVert, fragmentShader: gridFrag, transparent: true, depthWrite: false,
     uniforms: { cell: { value: 1 }, fadeDist: { value: 0 }, cMinor: { value: new THREE.Color('#3a4a60') }, cMajor: { value: new THREE.Color('#5d6f8c') } },
@@ -43,10 +44,14 @@ export function AdaptiveGrid({ visible }: { visible: boolean }) {
       mat.uniforms.fadeDist.value = Math.max(80, dist * 4)
     }
     viewScale.pxPerM = ppm
-    mat.uniforms.cell.value = STEPS.find((s) => s * ppm >= 14) ?? 250
+    const st = useStore.getState()
+    let cell = STEPS.find((s) => s * ppm >= 14) ?? 250
+    // al dibujar, la cuadrícula muestra el paso del imán para que los puntos caigan sobre sus líneas
+    if (st.tool.t === 'wall' && st.snapStep * ppm >= 8) cell = st.snapStep
+    mat.uniforms.cell.value = cell
   })
   return (
-    <mesh rotation-x={-Math.PI / 2} position-y={0.01} material={mat} visible={visible} raycast={() => null} renderOrder={-1}>
+    <mesh rotation-x={-Math.PI / 2} position-y={level + 0.012} material={mat} visible={visible} raycast={() => null} renderOrder={-1}>
       <planeGeometry args={[6000, 6000]} />
     </mesh>
   )
@@ -325,4 +330,48 @@ export function NavBridge() {
       </mesh>
     </group>
   )
+}
+
+/* ---------------- Soltar equipos desde la librería ---------------- */
+
+export interface Pick { devId?: string; point: { x: number; y: number; z: number } }
+export const pickApi = { at: (_cx: number, _cy: number): Pick | null => null }
+
+/** Rayo desde un punto de la pantalla: devuelve el equipo apuntado (si hay) y el punto 3D. */
+export function PickBridge() {
+  const { camera, gl, scene } = useThree()
+  useEffect(() => {
+    const ray = new THREE.Raycaster()
+    pickApi.at = (cx, cy) => {
+      const r = gl.domElement.getBoundingClientRect()
+      const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1)
+      ray.setFromCamera(ndc, camera)
+      let best: Pick | null = null, bd = Infinity
+      for (const h of ray.intersectObjects(scene.children, true)) {
+        let o: THREE.Object3D | null = h.object
+        while (o && !o.userData?.devId) o = o.parent
+        if (o) { best = { devId: o.userData.devId as string, point: h.point }; bd = h.distance; break }
+      }
+      // los racks están casi vacíos por dentro: se prueba también contra su caja completa
+      const pr = useStore.getState().project
+      for (const d of pr.devices) {
+        const t = typeOf(pr, d.typeId)
+        if (t.kind !== 'rack' || d.rackId) continue
+        const m = new THREE.Matrix4().makeRotationY(d.rotY).setPosition(d.pos[0], d.pos[1], d.pos[2])
+        const local = ray.ray.clone().applyMatrix4(m.clone().invert())
+        const hit = local.intersectBox(new THREE.Box3(new THREE.Vector3(-t.w / 2, 0, -t.d / 2), new THREE.Vector3(t.w / 2, t.h, t.d / 2)), new THREE.Vector3())
+        if (!hit) continue
+        const wp = hit.applyMatrix4(m)
+        const dist = wp.distanceTo(ray.ray.origin)
+        if (dist < bd + 0.05) { bd = dist; best = { devId: d.id, point: wp } }
+      }
+      if (best) return best
+      const lvl = useStore.getState().level
+      const hit = new THREE.Vector3()
+      if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -lvl), hit)) return null
+      return { point: hit }
+    }
+    return () => { pickApi.at = () => null }
+  }, [camera, gl, scene])
+  return null
 }

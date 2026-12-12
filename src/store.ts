@@ -44,7 +44,9 @@ interface State {
   focus: { target: [number, number, number]; radius: number; n: number; dir?: [number, number, number] } | null
   openRack: string | null
   wallBlock: boolean
-  drawKind: 'muro' | 'piso'
+  drawKind: 'muro' | 'piso' | 'techo'
+  notice: { msg: string; n: number } | null
+  lightDrag: string | null
   level: number
   floorPts: Vec2[]
   set: (p: Partial<State>) => void
@@ -80,6 +82,8 @@ export const useStore = create<State>((set) => ({
   openRack: null,
   wallBlock: false,
   drawKind: 'muro',
+  notice: null,
+  lightDrag: null,
   level: 0,
   floorPts: [],
   set: (p) => set(p),

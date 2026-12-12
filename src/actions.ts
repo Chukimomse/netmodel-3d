@@ -1,24 +1,15 @@
-import { connLength, freeU, placement, rackAt, segHit, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
+import { connLength, fitsAt, placement, rackAt, segHit, snap, snapWall, typeOf, uid } from './geometry'
+import { settle } from './mounting'
 import { autoPort, portsOf } from './ports'
 import { useStore } from './store'
-import type { Conn, Device, Project, Vec2 } from './types'
+import type { Conn, Device, Light, Project, Vec2 } from './types'
 
 const S = () => useStore.getState()
 const sameP = (a: Vec2, b: Vec2) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6
 
-/** Calcula dónde quedaría un equipo al soltarlo en (x, z): dentro de un rack, pegado a un muro o libre. */
-function settle(p: Project, d: Device, x: number, z: number): Partial<Device> {
-  const t = typeOf(p, d.typeId)
-  if (t.rackable) {
-    const rack = rackAt(p, x, z, d.id)
-    if (rack) return { rackId: rack.id, u: d.rackId === rack.id ? d.u : freeU(p, rack, t, d.id) }
-  }
-  if (t.wallMount) {
-    const w = wallMountSnap(p, t, x, z)
-    if (w) return { rackId: undefined, u: undefined, pos: [w.x, d.rackId ? t.mountY : d.pos[1], w.z], rotY: w.rotY }
-  }
-  const step = Math.min(0.25, S().snapStep)
-  return { rackId: undefined, u: undefined, pos: [snap(x, step), d.rackId ? t.mountY : d.pos[1], snap(z, step)] }
+/** Muestra un aviso breve sobre la escena. */
+export function notify(msg: string) {
+  S().set({ notice: { msg, n: (S().notice?.n ?? 0) + 1 } })
 }
 
 export function groundHover(x: number, z: number, shift: boolean) {
@@ -26,6 +17,9 @@ export function groundHover(x: number, z: number, shift: boolean) {
   const pr = s.project
   if (s.dragging) {
     // el arrastre de equipos lo maneja dragTo (plano a la altura del agarre)
+  } else if (s.lightDrag) {
+    const id = s.lightDrag
+    s.commit((p) => ({ ...p, lights: (p.lights ?? []).map((l) => (l.id === id ? { ...l, x: snap(x, 0.25), z: snap(z, 0.25) } : l)) }), false)
   } else if (s.rotating) {
     const d = pr.devices.find((v) => v.id === s.rotating)
     if (d) {
@@ -57,7 +51,7 @@ export function groundHover(x: number, z: number, shift: boolean) {
 export function groundClick(x: number, z: number, shift: boolean) {
   const s = S()
   const { tool, project } = s
-  if (tool.t === 'wall' && s.drawKind === 'piso') {
+  if (tool.t === 'wall' && s.drawKind !== 'muro') {
     const pts = s.floorPts
     const p = snapWall(project, x, z, pts[pts.length - 1] ?? null, s.snapStep, shift).p
     if (pts.length >= 3 && sameP(p, pts[0])) return finishFloor()
@@ -84,26 +78,95 @@ export function groundClick(x: number, z: number, shift: boolean) {
   }
 }
 
-/** Cierra el polígono del piso en curso y crea la losa. */
+/**
+ * Cierra el polígono en curso y crea la losa. La losa se apoya SOBRE los muros que tiene debajo
+ * (su cara inferior queda en la parte alta del muro), nunca hundida en ellos.
+ * Piso: losa del nivel de trabajo. Techo: losa sobre los muros del nivel de trabajo.
+ */
 export function finishFloor() {
   const s = S()
   const pts = s.floorPts
-  if (pts.length >= 3) s.commit((p) => ({ ...p, floors: [...(p.floors ?? []), { id: uid(), pts, y: s.level, thickness: 0.15 }] }))
+  if (pts.length >= 3) {
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1])
+    const x0 = Math.min(...xs) - 0.2, x1 = Math.max(...xs) + 0.2, z0 = Math.min(...zs) - 0.2, z1 = Math.max(...zs) + 0.2
+    const under = s.project.walls.filter((w) => [w.a, w.b].some(([x, z]) => x >= x0 && x <= x1 && z >= z0 && z <= z1))
+    const thickness = s.drawKind === 'techo' ? 0.12 : 0.15
+    let bottom: number
+    if (s.drawKind === 'techo') {
+      const tops = under.filter((w) => Math.abs((w.base ?? 0) - s.level) < 0.3).map((w) => (w.base ?? 0) + w.height)
+      bottom = tops.length ? Math.max(...tops) : s.level + s.wallHeight
+    } else {
+      // piso de un nivel superior: sobre los muros del nivel de abajo que llegan a esa altura
+      const tops = under.map((w) => (w.base ?? 0) + w.height).filter((h) => Math.abs(h - s.level) < 0.5)
+      bottom = tops.length ? Math.max(...tops) : s.level - thickness
+    }
+    const y = +(bottom + thickness).toFixed(3)
+    s.commit((p) => ({ ...p, floors: [...(p.floors ?? []), { id: uid(), pts, y, thickness, ceiling: s.drawKind === 'techo' || undefined }] }))
+    if (s.drawKind === 'techo') addCeilingLights(pts, bottom)
+  }
   s.set({ floorPts: [], wallStart: null })
 }
 
-export function placeDevice(typeId: string, x: number, z: number) {
+/** Reparte luces bajo un techo: una cada ~3 m en cuadrícula, dentro del polígono. */
+export function addCeilingLights(pts: Vec2[], ceilY: number) {
+  const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1])
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
+  const nx = Math.max(1, Math.round((x1 - x0) / 3)), nz = Math.max(1, Math.round((z1 - z0) / 3))
+  const inside = (x: number, z: number) => {
+    let c = false
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, zi] = pts[i], [xj, zj] = pts[j]
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c
+    }
+    return c
+  }
+  const lights: Light[] = []
+  for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+    const x = +(x0 + ((i + 0.5) * (x1 - x0)) / nx).toFixed(2), z = +(z0 + ((k + 0.5) * (z1 - z0)) / nz).toFixed(2)
+    if (inside(x, z)) lights.push({ id: uid(), x, z, y: ceilY - 0.03 })
+  }
+  S().commit((p) => ({ ...p, lights: [...(p.lights ?? []), ...lights] }), false)
+}
+
+export function placeDevice(typeId: string, x: number, z: number, hitY?: number) {
   const s = S()
   const pr = s.project
   const t = typeOf(pr, typeId)
   const count = pr.devices.filter((d) => d.typeId === typeId).length + 1
-  let dev: Device = { id: uid(), typeId, name: `${t.name} ${count}`, pos: [x, t.mountY, z], rotY: 0 }
+  const step = Math.min(0.25, s.snapStep)
+  const sx = snap(x, step), sz = snap(z, step)
+  let dev: Device = { id: uid(), typeId, name: `${t.name} ${count}`, pos: [sx, t.mountY + s.level, sz], rotY: 0 }
   if (t.kind === 'ap') dev.coverage = t.coverage
   if (t.kind === 'camera') { dev.fov = t.fov; dev.range = t.range; dev.tilt = 0.35 }
-  dev = { ...dev, ...settle(pr, dev, x, z) }
-  if (!dev.rackId) dev.pos = [dev.pos[0], t.mountY + s.level, dev.pos[2]]
+  const r = settle(pr, dev, sx, sz, s.level, hitY)
+  if (!r.ok) return notify(r.why)
+  dev = { ...dev, ...r.patch }
   s.commit((p) => ({ ...p, devices: [...p.devices, dev] }))
   s.set({ selected: dev.id })
+  if (dev.rackId) {
+    const rack = pr.devices.find((v) => v.id === dev.rackId)
+    notify(`Montado en ${rack?.name ?? 'el rack'}, posición U${dev.u}. Puedes cambiar la U en el panel derecho.`)
+  }
+}
+
+/** Soltar o hacer clic con un equipo del catálogo sobre otro equipo (p. ej. un rack). */
+export function placeOnDevice(typeId: string, targetId: string, point: { x: number; y: number; z: number }) {
+  const pr = S().project
+  const target = pr.devices.find((v) => v.id === targetId)
+  if (!target) return
+  const rack = typeOf(pr, target.typeId).kind === 'rack' ? target : target.rackId ? pr.devices.find((v) => v.id === target.rackId) : undefined
+  if (rack && typeOf(pr, typeId).rackable) return placeDevice(typeId, rack.pos[0], rack.pos[2], point.y)
+  placeDevice(typeId, point.x, point.z)
+}
+
+/** Cambia la U de un equipo montado, si cabe. */
+export function setRackU(id: string, u: number) {
+  const pr = S().project
+  const d = pr.devices.find((v) => v.id === id)
+  const rack = d?.rackId ? pr.devices.find((v) => v.id === d.rackId) : undefined
+  if (!d || !rack) return
+  if (!fitsAt(pr, rack, typeOf(pr, d.typeId), u, d.id)) return notify(`No cabe en U${u}: esa posición está ocupada o se sale del rack.`)
+  patchDevice(id, { u })
 }
 
 export function deviceClick(id: string) {
@@ -206,8 +269,12 @@ export function dragTo(px: number, pz: number) {
       }
     }
   }
-  const patch = settle(pr, d, x, z)
-  s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, ...patch } : v)) }), false)
+  const r = settle(pr, d, x, z, s.level)
+  if (!r.ok) {
+    if (S().notice?.msg !== r.why) notify(r.why)
+    return
+  }
+  s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, ...r.patch } : v)) }), false)
 }
 
 export function startRotate(id: string) {
@@ -250,6 +317,7 @@ export function removeSelected() {
       conns: p.conns.filter((c) => c.id !== id && c.from !== id && c.to !== id),
       buildings: (p.buildings ?? []).filter((b) => b.id !== id),
       floors: (p.floors ?? []).filter((f) => f.id !== id),
+      lights: (p.lights ?? []).filter((l) => l.id !== id),
     }
   })
   s.set({ selected: null })
