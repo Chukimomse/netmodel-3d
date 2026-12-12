@@ -1,13 +1,15 @@
-import { Edges, Grid, Html, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
+import { Edges, Grid, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
 import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { deviceClick, groundClick, groundHover, startDrag } from './actions'
-import { CABLES, KIND_ABBR, KIND_COLOR } from './catalog'
-import { connLength, connPoints, fmtM, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
+import { CABLES } from './catalog'
+import { connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
 import { useStore } from './store'
 import { frontTex, topTex } from './textures'
-import type { Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
+import type { Building, Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
+import { computeHeat } from './wifi'
+import { Projector } from './Labels'
 
 const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
 
@@ -64,7 +66,6 @@ function DeviceObj({ d }: { d: Device }) {
   const project = useStore((s) => s.project)
   const selected = useStore((s) => s.selected === d.id)
   const pending = useStore((s) => s.pendingFrom === d.id)
-  const labels = useStore((s) => s.show.labels)
   const t = typeOf(project, d.typeId)
   const { pos, rotY } = placement(project, d)
   const mats = useMemo(() => makeMats(t), [t])
@@ -140,28 +141,11 @@ function DeviceObj({ d }: { d: Device }) {
     )
   }
 
-  return (
-    <group position={pos} rotation-y={rotY}>
-      {body}
-      {labels && !d.rackId && (
-        <Html position={[0, t.h + 0.15, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-          <div className={'lbl' + (selected ? ' sel' : '')}>
-            <b style={{ background: KIND_COLOR[t.kind] }}>{KIND_ABBR[t.kind]}</b>
-            {d.name}
-          </div>
-        </Html>
-      )}
-      {labels && d.rackId && selected && (
-        <Html position={[0, t.h, 0.3]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-          <div className="lbl sel">U{d.u} · {d.name}</div>
-        </Html>
-      )}
-    </group>
-  )
+  return <group position={pos} rotation-y={rotY}>{body}</group>
 }
 
 function CameraCone({ d, t }: { d: Device; t: DeviceType }) {
-  const show = useStore((s) => s.show.coverage)
+  const show = useStore((s) => s.show.cones)
   const range = d.range ?? t.range ?? 15
   const fov = ((d.fov ?? t.fov ?? 90) * Math.PI) / 180
   const r = range * Math.tan(fov / 2)
@@ -174,40 +158,64 @@ function CameraCone({ d, t }: { d: Device; t: DeviceType }) {
   if (!show) return null
   return (
     <mesh geometry={geo} position-z={t.d / 2} raycast={() => null}>
-      <meshBasicMaterial color="#ef4444" transparent opacity={0.13} side={THREE.DoubleSide} depthWrite={false} />
+      <meshBasicMaterial color="#ef4444" transparent opacity={0.08} side={THREE.DoubleSide} depthWrite={false} />
     </mesh>
   )
 }
 
-/** Cobertura Wi‑Fi: disco en el piso, esfera tenue y un pulso animado. */
-function ApCoverage({ d }: { d: Device }) {
+const heatVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`
+const heatFrag = `uniform sampler2D heat; uniform sampler2D dist; uniform float time; uniform float distMax; uniform float pulse; varying vec2 vUv;
+void main(){
+  vec4 c = texture2D(heat, vUv);
+  if (c.a < 0.01) discard;
+  float d = texture2D(dist, vUv).r * distMax;
+  float w = fract((d - time * 4.0) / 7.0);
+  float band = (1.0 - smoothstep(0.0, 0.06, w)) + smoothstep(0.97, 1.0, w);
+  band *= pulse * smoothstep(0.0, 1.5, d);
+  gl_FragColor = vec4(min(c.rgb + band * 0.35, 1.0), min(1.0, c.a * (1.0 + band * 0.9)));
+}`
+
+/** Mapa de calor Wi‑Fi: la señal pierde potencia con la distancia y con cada muro que atraviesa. */
+function HeatLayer() {
+  const project = useStore((s) => s.project)
+  const dragging = useStore((s) => s.dragging)
+  const pulse = useStore((s) => s.show.pulse)
+  const heat = useMemo(() => computeHeat(project, !!dragging), [project.walls, project.devices, project.customTypes, dragging]) // eslint-disable-line
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    vertexShader: heatVert, fragmentShader: heatFrag, transparent: true, depthWrite: false,
+    uniforms: { heat: { value: null }, dist: { value: null }, time: { value: 0 }, distMax: { value: 1 }, pulse: { value: 1 } },
+  }), [])
+  useEffect(() => {
+    if (!heat) return
+    const mk = (arr: Uint8Array) => {
+      const t = new THREE.DataTexture(arr, heat.nx, heat.nz, THREE.RGBAFormat)
+      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true
+      return t
+    }
+    const h = mk(heat.data), d = mk(heat.dist)
+    h.colorSpace = THREE.SRGBColorSpace
+    mat.uniforms.heat.value = h; mat.uniforms.dist.value = d; mat.uniforms.distMax.value = heat.distMax
+    return () => { h.dispose(); d.dispose() }
+  }, [heat, mat])
+  useFrame(({ clock }) => { mat.uniforms.time.value = clock.elapsedTime; mat.uniforms.pulse.value = pulse ? 1 : 0 })
+  if (!heat) return null
+  return (
+    <mesh rotation-x={-Math.PI / 2} position={[heat.x0 + heat.w / 2, 0.025, heat.z0 + heat.d / 2]} material={mat} raycast={() => null}>
+      <planeGeometry args={[heat.w, heat.d]} />
+    </mesh>
+  )
+}
+
+function ApExtras({ d }: { d: Device }) {
   const project = useStore((s) => s.project)
   const view = useStore((s) => s.view)
   const rays = useStore((s) => s.show.rays)
   const selected = useStore((s) => s.selected === d.id)
-  const ring = useRef<THREE.Mesh>(null)
   const t = typeOf(project, d.typeId)
   const R = d.coverage ?? t.coverage ?? 15
   const { pos } = placement(project, d)
-  useFrame(({ clock }) => {
-    if (!ring.current) return
-    const k = (clock.elapsedTime * 0.35) % 1
-    ring.current.scale.setScalar(Math.max(0.01, k * R))
-    ;(ring.current.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k)
-  })
   return (
     <group position={[pos[0], 0, pos[2]]}>
-      {!rays &&
-        [1, 0.7, 0.4].map((k, i) => (
-          <mesh key={k} rotation-x={-Math.PI / 2} position-y={0.01 + i * 0.002} raycast={() => null}>
-            <circleGeometry args={[R * k, 64]} />
-            <meshBasicMaterial color={['#f59e0b', '#84cc16', '#10b981'][i]} transparent opacity={0.07} depthWrite={false} />
-          </mesh>
-        ))}
-      <mesh ref={ring} rotation-x={-Math.PI / 2} position-y={0.02} raycast={() => null}>
-        <ringGeometry args={[0.97, 1, 64]} />
-        <meshBasicMaterial color="#10b981" transparent opacity={0.4} depthWrite={false} />
-      </mesh>
       {view === '3d' && selected && (
         <mesh position-y={pos[1]} raycast={() => null}>
           <sphereGeometry args={[R, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2 + 0.3]} />
@@ -264,14 +272,9 @@ function WifiRays({ origin, R }: { origin: Vec2; R: number }) {
 function ConnLine({ c }: { c: Conn }) {
   const project = useStore((s) => s.project)
   const selected = useStore((s) => s.selected === c.id)
-  const labels = useStore((s) => s.show.labels)
   const pts = connPoints(project, c)
   if (pts.length < 2) return null
   const spec = CABLES[c.cable]
-  const L = connLength(project, c)
-  const over = L > spec.max
-  const mid = pts[Math.floor(pts.length / 2)]
-  const midPt: Vec3 = pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2, (pts[0][2] + pts[1][2]) / 2] : mid
   let nlos = 0
   if (c.cable === 'radio') nlos = wallsCrossed(project, [pts[0][0], pts[0][2]], [pts[1][0], pts[1][2]], pts[0][1], pts[1][1])
   const select = (e?: { stopPropagation: () => void }) => {
@@ -279,7 +282,7 @@ function ConnLine({ c }: { c: Conn }) {
     useStore.getState().set({ selected: c.id })
   }
   return (
-    <group>
+    <>
       <Line
         points={pts}
         color={selected ? '#f97316' : spec.color}
@@ -290,14 +293,7 @@ function ConnLine({ c }: { c: Conn }) {
         onClick={(e) => { if (useStore.getState().tool.t === 'select' && isClick(e)) select(e) }}
       />
       {c.cable === 'radio' && <FresnelZone a={pts[0]} b={pts[1]} warn={nlos > 0} />}
-      {labels && (
-        <Html position={midPt} center zIndexRange={[30, 0]}>
-          <div className={'clbl' + (over || nlos ? ' warn' : '') + (selected ? ' sel' : '')} style={{ borderColor: spec.color }} onClick={() => select()}>
-            {spec.name} · {fmtM(L)}{over ? ' ⚠' : ''}{nlos ? ` ⚠ sin línea de vista` : ''}
-          </div>
-        </Html>
-      )}
-    </group>
+    </>
   )
 }
 
@@ -330,14 +326,10 @@ function DrawPreview() {
     </mesh>
   )
   if (tool === 'wall' && start) {
-    const L = Math.hypot(hover[0] - start[0], hover[1] - start[1])
     return (
       <>
         {cursor}
         <Line points={[[start[0], 0.05, start[1]], [hover[0], 0.05, hover[1]]]} color="#f97316" lineWidth={3} dashed dashSize={0.3} gapSize={0.2} />
-        <Html position={[(start[0] + hover[0]) / 2, 0.1, (start[1] + hover[1]) / 2]} center style={{ pointerEvents: 'none' }}>
-          <div className="clbl">{L.toFixed(2)} m</div>
-        </Html>
       </>
     )
   }
@@ -368,6 +360,44 @@ function Cameras() {
   )
 }
 
+function GroundImage() {
+  const g = useStore((s) => s.project.ground)!
+  const tex = useMemo(() => {
+    const t = new THREE.TextureLoader().load(g.image)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 8
+    return t
+  }, [g.image])
+  return (
+    <mesh rotation-x={-Math.PI / 2} position-y={-0.004} raycast={() => null} receiveShadow>
+      <planeGeometry args={[g.w, g.d]} />
+      <meshBasicMaterial map={tex} toneMapped={false} transparent={(g.opacity ?? 1) < 1} opacity={g.opacity ?? 1} />
+    </mesh>
+  )
+}
+
+function BuildingMesh({ b }: { b: Building }) {
+  const selected = useStore((s) => s.selected === b.id)
+  const glass = useStore((s) => s.show.glass || s.view === '2d')
+  const geo = useMemo(() => {
+    const sh = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)))
+    const g = new THREE.ExtrudeGeometry(sh, { depth: b.height, bevelEnabled: false })
+    g.rotateX(-Math.PI / 2)
+    return g
+  }, [b.pts, b.height])
+  return (
+    <mesh geometry={geo} castShadow
+      onClick={(e) => {
+        if (useStore.getState().tool.t !== 'select' || !isClick(e)) return
+        e.stopPropagation()
+        useStore.getState().set({ selected: b.id })
+      }}>
+      <meshStandardMaterial color={selected ? '#fdba74' : '#e7dcc8'} transparent opacity={glass ? 0.35 : 0.85} depthWrite={!glass} roughness={0.9} />
+      <Edges color={selected ? '#f97316' : '#8a7f6a'} />
+    </mesh>
+  )
+}
+
 function Contents() {
   const project = useStore((s) => s.project)
   const show = useStore((s) => s.show)
@@ -376,12 +406,16 @@ function Contents() {
       {project.walls.map((w) => <WallMesh key={w.id} w={w} />)}
       {project.devices.map((d) => <DeviceObj key={d.id} d={d} />)}
       {show.cables && project.conns.map((c) => <ConnLine key={c.id} c={c} />)}
-      {show.coverage && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'ap').map((d) => <ApCoverage key={d.id} d={d} />)}
+      {show.coverage && <HeatLayer />}
+      {show.coverage && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'ap' && d.showCoverage !== false).map((d) => <ApExtras key={d.id} d={d} />)}
+      {project.ground && <GroundImage />}
+      {(project.buildings ?? []).map((b) => <BuildingMesh key={b.id} b={b} />)}
     </>
   )
 }
 
 export default function Scene() {
+  const hasGround = useStore((s) => !!s.project.ground)
   useEffect(() => {
     const up = () => useStore.getState().dragging && useStore.getState().set({ dragging: null })
     window.addEventListener('pointerup', up)
@@ -394,7 +428,7 @@ export default function Scene() {
       <directionalLight position={[20, 40, 15]} intensity={1.4} castShadow shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-50} shadow-camera-right={50} shadow-camera-top={50} shadow-camera-bottom={-50} />
       <Cameras />
-      <Grid args={[400, 400]} cellSize={1} sectionSize={5} infiniteGrid fadeDistance={220} cellColor="#263040" sectionColor="#3c4a60" position-y={0.001} />
+      <Grid visible={!hasGround} args={[400, 400]} cellSize={1} sectionSize={5} infiniteGrid fadeDistance={220} cellColor="#263040" sectionColor="#3c4a60" position-y={0.001} />
       <mesh rotation-x={-Math.PI / 2} receiveShadow position-y={-0.01} raycast={() => null}>
         <planeGeometry args={[4000, 4000]} />
         <shadowMaterial opacity={0.35} />
@@ -402,6 +436,7 @@ export default function Scene() {
       <Ground />
       <Contents />
       <DrawPreview />
+      <Projector />
     </Canvas>
   )
 }

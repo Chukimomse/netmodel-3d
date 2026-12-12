@@ -5,7 +5,9 @@ import { allTypes, anchor, connLength, deg, deviceById, fmtM, placement, rad, ty
 import { sampleProject } from './sample'
 import { useStore } from './store'
 import { shrinkImage } from './textures'
-import type { CableKind, Device, DeviceType, Kind, Project, Route, Wall } from './types'
+import type { Building, CableKind, Device, DeviceType, Kind, Project, Route, Wall } from './types'
+import { DEFAULT_LOSS, WALL_MATERIALS } from './wifi'
+import { buildingToWalls } from './MapPicker'
 
 const num = (v: string, f = 0) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : f)
 
@@ -24,7 +26,7 @@ function NumField({ label, value, onChange, step = 0.1, unit }: { label: string;
 
 /* ---------------- Barra superior ---------------- */
 
-export function TopBar({ onSave, onOpen }: { onSave: () => void; onOpen: () => void }) {
+export function TopBar({ onSave, onOpen, onMap }: { onSave: () => void; onOpen: () => void; onMap: () => void }) {
   const name = useStore((s) => s.project.name)
   const view = useStore((s) => s.view)
   const show = useStore((s) => s.show)
@@ -46,9 +48,10 @@ export function TopBar({ onSave, onOpen }: { onSave: () => void; onOpen: () => v
         <button onClick={redo} disabled={!canRedo} title="Rehacer (Ctrl+Y)">↷</button>
       </div>
       <div className="grp wrap">
-        {T('labels', 'Etiquetas')}{T('cables', 'Cables')}{T('coverage', 'Cobertura')}{T('rays', 'Rayos Wi‑Fi')}{T('glass', 'Muros translúcidos')}
+        {T('labels', 'Etiquetas')}{T('cables', 'Cables')}{T('coverage', 'Cobertura Wi‑Fi')}{show.coverage && T('pulse', 'Pulso')}{show.coverage && T('rays', 'Rayos')}{T('cones', 'Visión cámaras')}{T('glass', 'Muros translúcidos')}
       </div>
       <div className="grp end">
+        <button onClick={onMap}>Seleccionar lugar del mapa</button>
         <button onClick={() => { commit(() => ({ ...sampleProject(), walls: [], devices: [], conns: [], name: 'Proyecto nuevo', customTypes: useStore.getState().project.customTypes })); set({ selected: null }) }}>Nuevo</button>
         <button onClick={() => { commit(() => sampleProject()); set({ selected: null }) }}>Ejemplo</button>
         <button onClick={onOpen}>Abrir</button>
@@ -183,14 +186,16 @@ export function RightPanel() {
   const dev = deviceById(project, selected)
   const wall = project.walls.find((w) => w.id === selected)
   const conn = project.conns.find((c) => c.id === selected)
+  const bld = (project.buildings ?? []).find((b) => b.id === selected)
   return (
     <aside className="right">
       <h3>Propiedades</h3>
-      {dev ? <DeviceProps d={dev} p={project} /> : wall ? <WallProps w={wall} /> : conn ? <ConnProps id={conn.id} p={project} /> : (
+      {dev ? <DeviceProps d={dev} p={project} /> : wall ? <WallProps w={wall} /> : conn ? <ConnProps id={conn.id} p={project} /> : bld ? <BuildingProps b={bld} /> : (
         <div className="empty">
           <p>Selecciona un muro, equipo o cable para editarlo.</p>
           <NumField label="Altura de bandeja" unit="m" value={project.trayHeight} onChange={(v) => useStore.getState().commit((p) => ({ ...p, trayHeight: v }))} />
           <p className="hint">Los cables "por bandeja" suben a esta altura, recorren en L y bajan al equipo. Se suma 10% de holgura.</p>
+          <GroundProps />
         </div>
       )}
       <Summary p={project} />
@@ -230,7 +235,12 @@ function DeviceProps({ d, p }: { d: Device; p: Project }) {
           <NumField label="Rotación" unit="°" step={15} value={deg(d.rotY)} onChange={(v) => up({ rotY: rad(v) })} />
         </>
       )}
-      {t.kind === 'ap' && <NumField label="Radio de cobertura" unit="m" value={d.coverage ?? t.coverage ?? 15} step={1} onChange={(v) => up({ coverage: v })} />}
+      {t.kind === 'ap' && (
+        <>
+          <label className="fld chk"><input type="checkbox" checked={d.showCoverage !== false} onChange={(e) => up({ showCoverage: e.target.checked })} /><span>Mostrar cobertura de este AP</span></label>
+          <NumField label="Radio de cobertura (señal −75 dBm sin muros)" unit="m" value={d.coverage ?? t.coverage ?? 15} step={1} onChange={(v) => up({ coverage: v })} />
+        </>
+      )}
       {t.kind === 'camera' && (
         <div className="row3">
           <NumField label="Ángulo" unit="°" step={5} value={d.fov ?? t.fov ?? 90} onChange={(v) => up({ fov: v })} />
@@ -264,6 +274,12 @@ function WallProps({ w }: { w: Wall }) {
         <NumField label="Altura" unit="m" value={w.height} onChange={(height) => up({ height })} />
         <NumField label="Grosor" unit="m" step={0.01} value={w.thickness} onChange={(thickness) => up({ thickness })} />
       </div>
+      <label className="fld"><span>Material (atenuación Wi‑Fi)</span>
+        <select value={w.loss ?? DEFAULT_LOSS} onChange={(e) => up({ loss: +e.target.value })}>
+          {WALL_MATERIALS.map((m) => <option key={m.name} value={m.loss}>{m.name} · −{m.loss} dB</option>)}
+          {!WALL_MATERIALS.some((m) => m.loss === (w.loss ?? DEFAULT_LOSS)) && <option value={w.loss}>Personalizado · −{w.loss} dB</option>}
+        </select>
+      </label>
       <div className="row2">
         <NumField label="Inicio X" value={w.a[0]} onChange={(v) => up({ a: [v, w.a[1]] })} />
         <NumField label="Inicio Z" value={w.a[1]} onChange={(v) => up({ a: [w.a[0], v] })} />
@@ -307,6 +323,56 @@ function ConnProps({ id, p }: { id: string; p: Project }) {
       {L > spec.max && <p className="warnbox">Supera el máximo recomendado de {fmtM(spec.max)} para {spec.name}. Usa fibra o agrega un switch intermedio.</p>}
       {nlos > 0 && <p className="warnbox">El enlace cruza {nlos} muro(s): no hay línea de vista. Sube las antenas o cambia su ubicación.</p>}
       <button className="danger" onClick={removeSelected}>Eliminar conexión</button>
+    </div>
+  )
+}
+
+function BuildingProps({ b }: { b: Building }) {
+  const s = useStore.getState()
+  const up = (patch: Partial<Building>) => s.commit((p) => ({ ...p, buildings: (p.buildings ?? []).map((x) => (x.id === b.id ? { ...x, ...patch } : x)) }))
+  return (
+    <div className="props">
+      <p className="meta">Edificio{b.name ? ` · ${b.name}` : ''} · {b.pts.length} vértices · OpenStreetMap</p>
+      <NumField label="Altura" unit="m" value={b.height} onChange={(height) => up({ height })} />
+      <button onClick={() => { s.commit((p) => ({ ...p, buildings: (p.buildings ?? []).filter((x) => x.id !== b.id), walls: [...p.walls, ...buildingToWalls(b)] })); s.set({ selected: null }) }}>
+        Convertir en muros
+      </button>
+      <p className="hint">Como muros, el edificio bloquea la señal Wi‑Fi y puedes editar cada pared.</p>
+      <button className="danger" onClick={() => { s.commit((p) => ({ ...p, buildings: (p.buildings ?? []).filter((x) => x.id !== b.id) })); s.set({ selected: null }) }}>Eliminar edificio</button>
+    </div>
+  )
+}
+
+function GroundProps() {
+  const g = useStore((s) => s.project.ground)
+  const nb = useStore((s) => (s.project.buildings ?? []).length)
+  const [w, setW] = useState(50)
+  const ref = useRef<HTMLInputElement>(null)
+  const s = useStore.getState()
+  const upload = async (f: File) => {
+    const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.readAsDataURL(f) })
+    const img = new Image()
+    img.onload = () => s.commit((p) => ({ ...p, ground: { image: url, w, d: (w * img.height) / img.width, opacity: 1, source: 'Imagen subida' } }))
+    img.src = url
+  }
+  return (
+    <div className="ground">
+      <h3>Fondo del mapa</h3>
+      {g ? (
+        <>
+          <p className="meta">{g.source ?? 'Imagen'} · {g.w.toFixed(0)} × {g.d.toFixed(0)} m{g.lat !== undefined ? ` · ${g.lat.toFixed(5)}, ${g.lon!.toFixed(5)}` : ''}</p>
+          <label className="fld"><span>Opacidad</span>
+            <input type="range" min={0.2} max={1} step={0.05} value={g.opacity ?? 1} onChange={(e) => s.commit((p) => ({ ...p, ground: { ...p.ground!, opacity: +e.target.value } }), false)} />
+          </label>
+          <button onClick={() => s.commit((p) => ({ ...p, ground: undefined }))}>Quitar fondo</button>
+        </>
+      ) : <p className="hint">Usa "Seleccionar lugar del mapa" o sube una imagen (plano o captura) indicando su ancho real.</p>}
+      {nb > 0 && <button onClick={() => s.commit((p) => ({ ...p, buildings: [] }))}>Quitar {nb} edificios</button>}
+      <div className="row2">
+        <NumField label="Ancho real de la imagen" unit="m" value={w} step={1} onChange={setW} />
+        <button onClick={() => ref.current?.click()} style={{ alignSelf: 'end' }}>Subir imagen de plano</button>
+      </div>
+      <input ref={ref} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
     </div>
   )
 }
@@ -364,7 +430,15 @@ export function SaveModal({ onClose }: { onClose: () => void }) {
   const project = useStore((s) => s.project)
   const json = JSON.stringify(project, null, 1)
   const [msg, setMsg] = useState('')
-  const download = () => {
+  const download = async () => {
+    const filename = (project.name || 'proyecto').replace(/[^\w\- ]+/g, '') + '.json'
+    const cl = (window as unknown as { claude?: { use: (n: string) => Promise<{ save: (o: { filename: string; data: string }) => Promise<unknown> } | null> } }).claude
+    if (cl?.use) {
+      try {
+        const dl = await cl.use('downloads')
+        if (dl) { await dl.save({ filename, data: json }); setMsg('Archivo guardado.'); return }
+      } catch { /* rechazado: se intenta la descarga normal */ }
+    }
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
     a.download = (project.name || 'proyecto').replace(/[^\w\- ]+/g, '') + '.json'
@@ -396,6 +470,7 @@ export function OpenModal({ onClose }: { onClose: () => void }) {
       const p = JSON.parse(s) as Project
       if (p.version !== 1 || !Array.isArray(p.walls) || !Array.isArray(p.devices) || !Array.isArray(p.conns)) throw new Error()
       p.customTypes ??= []
+      p.buildings ??= []
       p.trayHeight ??= 3
       useStore.getState().commit(() => p)
       useStore.getState().set({ selected: null })

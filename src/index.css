@@ -81,3 +81,26 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
   .grp.end{margin-left:0}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Etiquetas de equipos: tamaño fijo en pantalla */
+.mk{transform:translate(-50%,-15px);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;user-select:none}
+.mk .ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#0e1116;border:2px solid #0e1116;box-shadow:0 1px 4px rgba(0,0,0,.6);overflow:hidden}
+.mk .ic b{width:100%;height:100%;display:grid;place-items:center;font-size:10px;color:#fff;border-radius:5px}
+.mk .ic img{width:100%;height:100%;object-fit:cover}
+.mk .nm,.tag{white-space:nowrap;font-size:11px;line-height:1.3;background:rgba(14,17,22,.85);border:1px solid #2a3342;border-radius:5px;padding:1px 6px}
+.mk.sel .ic{border-color:var(--acc)}.mk.sel .nm,.tag.sel{border-color:var(--acc);color:#fff}
+.tag{transform:translate(-50%,6px);cursor:pointer;user-select:none}
+.stage.dragging .mk,.stage.dragging .tag,.stage.dragging .clbl{pointer-events:none}
+.legend{position:absolute;right:10px;top:10px;background:rgba(14,17,22,.85);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:11px;color:var(--mut);display:grid;gap:4px;width:200px;pointer-events:none}
+.legend i{height:8px;border-radius:4px;background:linear-gradient(90deg,#dc141e,#ff7800,#ffdc00,#3cd250,#00bee6,#2846dc,transparent)}
+.legend div{display:flex;justify-content:space-between}.legend em{font-style:normal}
+.box.map{width:min(980px,100%)}
+.mapdiv{height:min(60vh,520px);border-radius:8px;border:1px solid var(--line)}
+.mapdiv.drawing{cursor:crosshair}.mapdiv.drawing .leaflet-container{cursor:crosshair}
+.ground{margin-top:14px;display:grid;gap:7px}
+.ground input[type=range]{padding:0}
+.labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5}
+.anc{position:absolute;left:0;top:0;transform:translate(-9999px,0);will-change:transform}
+.anc>*{pointer-events:auto}
+.anc>.clbl{transform:translate(-50%,-50%);display:inline-block}
+.clbl.ghost{pointer-events:none}
+.stage.dragging .anc>*{pointer-events:none}

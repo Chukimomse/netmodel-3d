@@ -35,6 +35,8 @@ export interface Device {
   range?: number
   rackId?: string
   u?: number
+  /** false = ocultar la cobertura Wi‑Fi de este AP */
+  showCoverage?: boolean
 }
 
 export interface Wall {
@@ -43,6 +45,27 @@ export interface Wall {
   b: Vec2
   height: number
   thickness: number
+  /** Atenuación Wi‑Fi al atravesar el muro, en dB (por defecto 12, hormigón). */
+  loss?: number
+}
+
+/** Imagen de fondo (satélite o plano) a escala real, centrada en el origen. */
+export interface Ground {
+  image: string
+  w: number
+  d: number
+  lat?: number
+  lon?: number
+  opacity?: number
+  source?: string
+}
+
+/** Volumen de edificio (p. ej. importado de OpenStreetMap). */
+export interface Building {
+  id: string
+  pts: Vec2[]
+  height: number
+  name?: string
 }
 
 export type CableKind = 'cat6' | 'cat6a' | 'fibra_sm' | 'fibra_om3' | 'radio'
@@ -64,6 +87,8 @@ export interface Project {
   devices: Device[]
   conns: Conn[]
   customTypes: DeviceType[]
+  ground?: Ground
+  buildings?: Building[]
 }
 
 export type Tool =

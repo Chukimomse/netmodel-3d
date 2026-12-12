@@ -15,7 +15,7 @@ function initial(): Project {
   return sampleProject()
 }
 
-export interface Show { labels: boolean; coverage: boolean; rays: boolean; glass: boolean; cables: boolean }
+export interface Show { labels: boolean; coverage: boolean; pulse: boolean; rays: boolean; cones: boolean; glass: boolean; cables: boolean }
 
 interface State {
   project: Project
@@ -47,7 +47,7 @@ export const useStore = create<State>((set) => ({
   selected: null,
   cable: 'cat6',
   route: 'bandeja',
-  show: { labels: true, coverage: true, rays: false, glass: false, cables: true },
+  show: { labels: true, coverage: true, pulse: true, rays: false, cones: true, glass: false, cables: true },
   pendingFrom: null,
   wallStart: null,
   hover: null,
@@ -74,3 +74,5 @@ useStore.subscribe((s, prev) => {
     try { localStorage.setItem(LS, JSON.stringify(s.project)) } catch { /* lleno o bloqueado */ }
   }, 400)
 })
+
+;(window as unknown as { __store: typeof useStore }).__store = useStore

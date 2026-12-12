@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { removeSelected } from './actions'
 import { OpenModal, LeftPanel, RightPanel, SaveModal, TopBar } from './Panels'
 import Scene from './Scene'
+import { Labels } from './Labels'
+import MapPicker from './MapPicker'
+import { bestRssi, listAps, quality } from './wifi'
 import { useStore } from './store'
 
 const HINT: Record<string, string> = {
@@ -12,10 +15,14 @@ const HINT: Record<string, string> = {
 }
 
 export default function App() {
-  const [modal, setModal] = useState<'save' | 'open' | null>(null)
+  const [modal, setModal] = useState<'save' | 'open' | 'map' | null>(null)
   const tool = useStore((s) => s.tool.t)
   const hover = useStore((s) => s.hover)
   const view = useStore((s) => s.view)
+  const dragging = useStore((s) => s.dragging)
+  const coverage = useStore((s) => s.show.coverage)
+  const project = useStore((s) => s.project)
+  const sig = coverage && hover ? bestRssi(listAps(project), hover[0], hover[1], project.walls) : -Infinity
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -42,19 +49,28 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar onSave={() => setModal('save')} onOpen={() => setModal('open')} />
+      <TopBar onSave={() => setModal('save')} onOpen={() => setModal('open')} onMap={() => setModal('map')} />
       <LeftPanel />
-      <main className={'stage tool-' + tool}>
+      <main className={'stage tool-' + tool + (dragging ? ' dragging' : '') + ' v' + view}>
         <Scene />
+        <Labels />
         <div className="status">
           <span>{HINT[tool]}</span>
           <span>{view === '2d' ? 'Arrastra para desplazar · rueda para zoom' : 'Arrastra para girar · clic derecho para desplazar · rueda para zoom'}</span>
-          {hover && <span className="xy">X {hover[0].toFixed(2)} · Z {hover[1].toFixed(2)} m</span>}
+          {hover && <span className="xy">{sig > -90 ? `Wi‑Fi ${sig.toFixed(0)} dBm (${quality(sig)}) · ` : ''}X {hover[0].toFixed(2)} · Z {hover[1].toFixed(2)} m</span>}
         </div>
+        {coverage && (
+          <div className="legend">
+            <span>Señal Wi‑Fi</span>
+            <i />
+            <div><em>−45 dBm fuerte</em><em>−65</em><em>−85 débil</em></div>
+          </div>
+        )}
       </main>
       <RightPanel />
       {modal === 'save' && <SaveModal onClose={() => setModal(null)} />}
       {modal === 'open' && <OpenModal onClose={() => setModal(null)} />}
+      {modal === 'map' && <MapPicker onClose={() => setModal(null)} />}
     </div>
   )
 }
