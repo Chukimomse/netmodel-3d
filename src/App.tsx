@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { removeSelected } from './actions'
+import { removeSelected, rotateSelected } from './actions'
 import { OpenModal, LeftPanel, RightPanel, SaveModal, TopBar } from './Panels'
 import Scene from './Scene'
 import { Labels } from './Labels'
@@ -8,8 +8,8 @@ import { bestRssi, listAps, quality } from './wifi'
 import { useStore } from './store'
 
 const HINT: Record<string, string> = {
-  select: 'Clic para seleccionar · arrastra un equipo para moverlo · Supr para borrar',
-  wall: 'Clic para empezar y clic para cada esquina · Shift = recto · Esc para terminar',
+  select: 'Clic para seleccionar · arrastra para mover (se pega a muros y racks) · R gira 90° · Supr borra',
+  wall: 'Clic para empezar y clic en cada esquina · se pega a extremos y muros · Shift = libre · Esc termina',
   connect: 'Clic en el equipo de origen y luego en el de destino',
   place: 'Clic en el plano para colocar · si es de rack, clic sobre un rack para montarlo · Esc para terminar',
 }
@@ -40,6 +40,7 @@ export default function App() {
       else if (e.key === 'v') s.set({ tool: { t: 'select' }, wallStart: null, pendingFrom: null })
       else if (e.key === 'w') s.set({ tool: { t: 'wall' }, pendingFrom: null })
       else if (e.key === 'c') s.set({ tool: { t: 'connect' }, wallStart: null })
+      else if (e.key.toLowerCase() === 'r') rotateSelected(e.shiftKey ? -90 : 90)
       else if (e.key === '2') s.set({ view: '2d' })
       else if (e.key === '3') s.set({ view: '3d' })
     }

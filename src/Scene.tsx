@@ -1,6 +1,6 @@
-import { Edges, Grid, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
-import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
-import { useEffect, useMemo } from 'react'
+import { Edges, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { deviceClick, groundClick, groundHover, startDrag } from './actions'
 import { CABLES } from './catalog'
@@ -10,6 +10,7 @@ import { frontTex, topTex } from './textures'
 import type { Building, Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
 import { computeHeat } from './wifi'
 import { Projector } from './Labels'
+import { AdaptiveGrid, CameraView, RotateGizmo, WallHandles } from './Tools3D'
 
 const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
 
@@ -79,7 +80,7 @@ function DeviceObj({ d }: { d: Device }) {
       deviceClick(d.id)
     },
     onPointerDown: (e: ThreeEvent<PointerEvent>) => {
-      if (useStore.getState().tool.t !== 'select' || d.rackId || e.button !== 0) return
+      if (useStore.getState().tool.t !== 'select' || (d.rackId && !t.rackable) || e.button !== 0) return
       e.stopPropagation()
       startDrag(d.id)
     },
@@ -127,7 +128,6 @@ function DeviceObj({ d }: { d: Device }) {
               <cylinderGeometry args={[t.w * 0.35, t.w * 0.35, 0.02, 20]} />
               <meshStandardMaterial color="#0f172a" metalness={0.6} roughness={0.2} />
             </mesh>
-            <CameraCone d={d} t={t} />
           </>
         )}
         {t.kind === 'router' && !d.rackId &&
@@ -142,25 +142,6 @@ function DeviceObj({ d }: { d: Device }) {
   }
 
   return <group position={pos} rotation-y={rotY}>{body}</group>
-}
-
-function CameraCone({ d, t }: { d: Device; t: DeviceType }) {
-  const show = useStore((s) => s.show.cones)
-  const range = d.range ?? t.range ?? 15
-  const fov = ((d.fov ?? t.fov ?? 90) * Math.PI) / 180
-  const r = range * Math.tan(fov / 2)
-  const geo = useMemo(() => {
-    const g = new THREE.ConeGeometry(r, range, 32, 1, true)
-    g.translate(0, -range / 2, 0)
-    g.rotateX(-Math.PI / 2)
-    return g
-  }, [r, range])
-  if (!show) return null
-  return (
-    <mesh geometry={geo} position-z={t.d / 2} raycast={() => null}>
-      <meshBasicMaterial color="#ef4444" transparent opacity={0.08} side={THREE.DoubleSide} depthWrite={false} />
-    </mesh>
-  )
 }
 
 const heatVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`
@@ -286,7 +267,7 @@ function ConnLine({ c }: { c: Conn }) {
       <Line
         points={pts}
         color={selected ? '#f97316' : spec.color}
-        lineWidth={selected ? 5 : 3}
+        lineWidth={selected ? 3 : 1.5}
         dashed={spec.dashed}
         dashSize={0.6}
         gapSize={0.35}
@@ -312,24 +293,47 @@ function FresnelZone({ a, b, warn }: { a: Vec3; b: Vec3; warn: boolean }) {
   )
 }
 
+const SNAP_COLOR = { end: '#22c55e', edge: '#22d3ee', grid: '#f97316', free: '#e5e7eb' }
+
 function DrawPreview() {
   const start = useStore((s) => s.wallStart)
   const hover = useStore((s) => s.hover)
   const tool = useStore((s) => s.tool.t)
   const pendingFrom = useStore((s) => s.pendingFrom)
   const project = useStore((s) => s.project)
+  const snapInfo = useStore((s) => s.snapInfo)
+  const dragEnd = useStore((s) => s.dragEnd)
+  const wallH = useStore((s) => s.wallHeight)
+  const ring = useRef<THREE.Mesh>(null)
+  const { camera } = useThree()
+  useFrame(() => {
+    if (!ring.current) return
+    const s = (camera as THREE.OrthographicCamera).isOrthographicCamera ? 1 / (camera as THREE.OrthographicCamera).zoom : camera.position.distanceTo(ring.current.position) * 0.0016
+    ring.current.scale.setScalar(s)
+  })
   if (!hover) return null
+  const color = SNAP_COLOR[snapInfo?.kind ?? 'grid']
+  const showSnap = tool === 'wall' || !!dragEnd
   const cursor = (
-    <mesh position={[hover[0], 0.02, hover[1]]} rotation-x={-Math.PI / 2} raycast={() => null}>
-      <ringGeometry args={[0.12, 0.2, 24]} />
-      <meshBasicMaterial color="#f97316" />
+    <mesh ref={ring} position={[hover[0], 0.06, hover[1]]} rotation-x={-Math.PI / 2} raycast={() => null} renderOrder={9}>
+      <ringGeometry args={snapInfo?.kind === 'end' ? [7, 11, 24] : [5, 8, 24]} />
+      <meshBasicMaterial color={showSnap ? color : '#f97316'} depthTest={false} />
     </mesh>
   )
+  const guides = showSnap && snapInfo?.guides.map((g, i) => (
+    <Line key={i} points={[[g[0][0], 0.05, g[0][1]], [g[1][0], 0.05, g[1][1]]]} color="#22d3ee" lineWidth={1} dashed dashSize={0.25} gapSize={0.2} depthTest={false} />
+  ))
   if (tool === 'wall' && start) {
+    const L = Math.hypot(hover[0] - start[0], hover[1] - start[1])
+    const ang = -Math.atan2(hover[1] - start[1], hover[0] - start[0])
     return (
       <>
-        {cursor}
-        <Line points={[[start[0], 0.05, start[1]], [hover[0], 0.05, hover[1]]]} color="#f97316" lineWidth={3} dashed dashSize={0.3} gapSize={0.2} />
+        {cursor}{guides}
+        <mesh position={[(start[0] + hover[0]) / 2, wallH / 2, (start[1] + hover[1]) / 2]} rotation-y={ang} raycast={() => null}>
+          <boxGeometry args={[L + 0.15, wallH, 0.15]} />
+          <meshBasicMaterial color="#f97316" transparent opacity={0.25} depthWrite={false} />
+        </mesh>
+        <Line points={[[start[0], 0.05, start[1]], [hover[0], 0.05, hover[1]]]} color="#f97316" lineWidth={2} />
       </>
     )
   }
@@ -337,15 +341,16 @@ function DrawPreview() {
     const d = project.devices.find((x) => x.id === pendingFrom)
     if (d) {
       const { pos } = placement(project, d)
-      return <Line points={[pos, [hover[0], pos[1], hover[1]]]} color="#e879f9" lineWidth={2} dashed dashSize={0.3} gapSize={0.2} />
+      return <Line points={[pos, [hover[0], pos[1], hover[1]]]} color="#e879f9" lineWidth={1.5} dashed dashSize={0.3} gapSize={0.2} />
     }
   }
+  if (dragEnd) return <>{cursor}{guides}</>
   return tool === 'wall' || tool === 'place' ? cursor : null
 }
 
 function Cameras() {
   const view = useStore((s) => s.view)
-  const dragging = useStore((s) => s.dragging)
+  const dragging = useStore((s) => !!(s.dragging || s.rotating || s.dragEnd))
   return view === '2d' ? (
     <>
       <OrthographicCamera makeDefault position={[12, 100, 0.001]} zoom={18} near={0.1} far={1000} />
@@ -408,6 +413,7 @@ function Contents() {
       {show.cables && project.conns.map((c) => <ConnLine key={c.id} c={c} />)}
       {show.coverage && <HeatLayer />}
       {show.coverage && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'ap' && d.showCoverage !== false).map((d) => <ApExtras key={d.id} d={d} />)}
+      {show.cones && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'camera' && d.showCoverage !== false).map((d) => <CameraView key={'v' + d.id} d={d} t={typeOf(project, d.typeId)} />)}
       {project.ground && <GroundImage />}
       {(project.buildings ?? []).map((b) => <BuildingMesh key={b.id} b={b} />)}
     </>
@@ -417,7 +423,7 @@ function Contents() {
 export default function Scene() {
   const hasGround = useStore((s) => !!s.project.ground)
   useEffect(() => {
-    const up = () => useStore.getState().dragging && useStore.getState().set({ dragging: null })
+    const up = () => { const s = useStore.getState(); if (s.dragging || s.rotating || s.dragEnd) s.set({ dragging: null, rotating: null, dragEnd: null }) }
     window.addEventListener('pointerup', up)
     return () => window.removeEventListener('pointerup', up)
   }, [])
@@ -428,7 +434,7 @@ export default function Scene() {
       <directionalLight position={[20, 40, 15]} intensity={1.4} castShadow shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-50} shadow-camera-right={50} shadow-camera-top={50} shadow-camera-bottom={-50} />
       <Cameras />
-      <Grid visible={!hasGround} args={[400, 400]} cellSize={1} sectionSize={5} infiniteGrid fadeDistance={220} cellColor="#263040" sectionColor="#3c4a60" position-y={0.001} />
+      <AdaptiveGrid visible={!hasGround} />
       <mesh rotation-x={-Math.PI / 2} receiveShadow position-y={-0.01} raycast={() => null}>
         <planeGeometry args={[4000, 4000]} />
         <shadowMaterial opacity={0.35} />
@@ -437,6 +443,8 @@ export default function Scene() {
       <Contents />
       <DrawPreview />
       <Projector />
+      <RotateGizmo />
+      <WallHandles />
     </Canvas>
   )
 }

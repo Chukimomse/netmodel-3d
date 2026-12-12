@@ -15,6 +15,10 @@ export interface DeviceType {
   mountY: number
   ports?: number
   rackable?: boolean
+  /** Se pega a la pared al acercarlo (rack, gabinete, cámara, antena…). */
+  wallMount?: boolean
+  /** No se muestra en la librería (se mantiene para proyectos antiguos). */
+  hidden?: boolean
   coverage?: number
   fov?: number
   range?: number
@@ -35,7 +39,7 @@ export interface Device {
   range?: number
   rackId?: string
   u?: number
-  /** false = ocultar la cobertura Wi‑Fi de este AP */
+  /** false = ocultar la cobertura Wi‑Fi (AP) o la zona de visión (cámara) */
   showCoverage?: boolean
 }
 

@@ -117,12 +117,12 @@ export function snapPoint(p: Project, x: number, z: number, from: Vec2 | null, o
   return [sx, sz]
 }
 
-export function freeU(p: Project, rack: Device, t: DeviceType): number {
+export function freeU(p: Project, rack: Device, t: DeviceType, selfId?: string): number {
   const rt = typeOf(p, rack.typeId)
   const total = Math.floor((rt.h - 0.12) / U)
   const used = new Set<number>()
   for (const d of p.devices) {
-    if (d.rackId !== rack.id) continue
+    if (d.rackId !== rack.id || d.id === selfId) continue
     const n = Math.max(1, Math.ceil(typeOf(p, d.typeId).h / U - 0.01))
     for (let i = 0; i < n; i++) used.add((d.u ?? 1) + i)
   }
@@ -136,3 +136,113 @@ export function freeU(p: Project, rack: Device, t: DeviceType): number {
 }
 
 export const fmtM = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`)
+
+/* ---------- Imán para dibujar muros (estilo draw.io) ---------- */
+
+/** Píxeles por metro de la vista actual; lo actualiza la cuadrícula cada cuadro. */
+export const viewScale = { pxPerM: 20 }
+
+export type SnapKind = 'end' | 'edge' | 'grid' | 'free'
+export interface Snap { p: Vec2; kind: SnapKind; guides: [Vec2, Vec2][] }
+
+const same = (a: Vec2, b: Vec2) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6
+
+function nearestOnSeg(p: Vec2, a: Vec2, b: Vec2): { q: Vec2; t: number; dist: number } {
+  const dx = b[0] - a[0], dz = b[1] - a[1]
+  const L2 = dx * dx + dz * dz || 1e-9
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L2))
+  const q: Vec2 = [a[0] + dx * t, a[1] + dz * t]
+  return { q, t, dist: Math.hypot(p[0] - q[0], p[1] - q[1]) }
+}
+
+/**
+ * Punto ajustado para muros. Prioridad: extremo de otro muro → borde de un muro →
+ * ángulo (0/45/90°) y largo múltiplo del paso → cuadrícula. Además alinea con los
+ * extremos existentes y devuelve líneas guía. `exclude` = extremo que se está moviendo.
+ */
+export function snapWall(p: Project, x: number, z: number, from: Vec2 | null, step: number, free: boolean, exclude?: Vec2): Snap {
+  const raw: Vec2 = [x, z]
+  if (free) return { p: raw, kind: 'free', guides: [] }
+  const tol = Math.max(0.05, 14 / viewScale.pxPerM)
+  const ends: Vec2[] = []
+  for (const w of p.walls) for (const e of [w.a, w.b]) if (!exclude || !same(e, exclude)) ends.push(e)
+
+  // 1) extremos
+  let best: Vec2 | null = null, bd = tol
+  for (const e of ends) { const d = Math.hypot(e[0] - x, e[1] - z); if (d < bd) { bd = d; best = e } }
+  if (best) return { p: [best[0], best[1]], kind: 'end', guides: [] }
+
+  // 2) borde de muro
+  for (const w of p.walls) {
+    if (exclude && (same(w.a, exclude) || same(w.b, exclude))) continue
+    const r = nearestOnSeg(raw, w.a, w.b)
+    if (r.dist < tol * 0.8 && r.t > 0 && r.t < 1) {
+      // sobre el muro, la distancia desde su inicio se redondea al paso de la cuadrícula
+      const L = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+      const along = Math.min(L, Math.max(0, Math.round((r.t * L) / step) * step))
+      const k = along / L
+      if (k > 0 && k < 1) return { p: [+(w.a[0] + (w.b[0] - w.a[0]) * k).toFixed(3), +(w.a[1] + (w.b[1] - w.a[1]) * k).toFixed(3)], kind: 'edge', guides: [] }
+    }
+  }
+
+  // 3) ángulo + largo, o cuadrícula
+  let q: Vec2
+  if (from) {
+    const dx = x - from[0], dz = z - from[1]
+    let ang = Math.atan2(dz, dx)
+    const step45 = Math.PI / 4
+    const snapped = Math.round(ang / step45) * step45
+    if (Math.abs(snapped - ang) < (8 * Math.PI) / 180) ang = snapped
+    const L = Math.max(step, Math.round(Math.hypot(dx, dz) / step) * step)
+    q = [from[0] + Math.cos(ang) * L, from[1] + Math.sin(ang) * L]
+    q = [+q[0].toFixed(3), +q[1].toFixed(3)]
+  } else {
+    q = [snap(x, step), snap(z, step)]
+  }
+
+  // 4) alineación con extremos existentes (guías)
+  const guides: [Vec2, Vec2][] = []
+  const horiz = from && Math.abs(q[1] - from[1]) < 1e-6
+  const vert = from && Math.abs(q[0] - from[0]) < 1e-6
+  let ax: Vec2 | null = null, az: Vec2 | null = null
+  for (const e of ends) {
+    if (!vert && Math.abs(e[0] - q[0]) < tol && (!ax || Math.abs(e[0] - q[0]) < Math.abs(ax[0] - q[0]))) ax = e
+    if (!horiz && Math.abs(e[1] - q[1]) < tol && (!az || Math.abs(e[1] - q[1]) < Math.abs(az[1] - q[1]))) az = e
+  }
+  if (ax) q = [ax[0], q[1]]
+  if (az) q = [q[0], az[1]]
+  if (ax) guides.push([ax, q])
+  if (az) guides.push([az, q])
+  return { p: q, kind: 'grid', guides }
+}
+
+/** Ajuste a la pared para equipos de muro: devuelve posición pegada a la cara del muro y orientación hacia afuera. */
+export function wallMountSnap(p: Project, t: DeviceType, x: number, z: number): { x: number; z: number; rotY: number } | null {
+  let best: { x: number; z: number; rotY: number } | null = null, bd = Infinity
+  for (const w of p.walls) {
+    const r = nearestOnSeg([x, z], w.a, w.b)
+    const reach = w.thickness / 2 + t.d / 2 + 0.6
+    if (r.dist > reach || r.dist >= bd) continue
+    const dx = w.b[0] - w.a[0], dz = w.b[1] - w.a[1]
+    const L = Math.hypot(dx, dz) || 1
+    let nx = -dz / L, nz = dx / L
+    if ((x - r.q[0]) * nx + (z - r.q[1]) * nz < 0) { nx = -nx; nz = -nz }
+    // que el equipo no sobresalga del extremo del muro
+    const half = t.w / 2 / L
+    const tSnap = Math.round((r.t * L) / 0.1) * 0.1 / L
+    const tt = Math.max(Math.min(half, 0.5), Math.min(1 - half, tSnap))
+    const qx = w.a[0] + dx * tt, qz = w.a[1] + dz * tt
+    const off = w.thickness / 2 + t.d / 2 + 0.005
+    bd = r.dist
+    best = { x: +(qx + nx * off).toFixed(3), z: +(qz + nz * off).toFixed(3), rotY: Math.atan2(nx, nz) }
+  }
+  return best
+}
+
+export function rackAt(p: Project, x: number, z: number, selfId?: string): Device | undefined {
+  return p.devices.find((d) => {
+    if (d.id === selfId || d.rackId) return false
+    const t = typeOf(p, d.typeId)
+    return t.kind === 'rack' && Math.hypot(d.pos[0] - x, d.pos[2] - z) < Math.max(t.w, t.d) / 2 + 0.25
+  })
+}

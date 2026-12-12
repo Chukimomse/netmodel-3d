@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { deviceClick, startDrag } from './actions'
+import { deviceClick, placeDevice, startDrag } from './actions'
 import { CABLES, KIND_ABBR, KIND_COLOR } from './catalog'
 import { connLength, connPoints, fmtM, placement, typeOf, wallsCrossed } from './geometry'
 import { useStore } from './store'
@@ -57,11 +57,12 @@ export function Labels() {
       const name = d.rackId ? `U${d.u} · ${d.name}` : d.name
       const onClick = (e: React.MouseEvent) => {
         e.stopPropagation()
-        const tl = useStore.getState().tool.t
-        if (tl === 'select' || tl === 'connect') deviceClick(d.id)
+        const tl = useStore.getState().tool
+        if (tl.t === 'select' || tl.t === 'connect') deviceClick(d.id)
+        else if (tl.t === 'place') placeDevice(tl.typeId, pos[0], pos[2])
       }
       const onDown = (e: React.PointerEvent) => {
-        if (useStore.getState().tool.t !== 'select' || d.rackId || e.button !== 0) return
+        if (useStore.getState().tool.t !== 'select' || (d.rackId && !t.rackable) || e.button !== 0) return
         e.stopPropagation()
         startDrag(d.id)
       }

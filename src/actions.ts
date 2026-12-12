@@ -1,29 +1,77 @@
-import { freeU, placement, snapPoint, typeOf, uid } from './geometry'
+import { freeU, placement, rackAt, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
 import { useStore } from './store'
-import type { Device, Project } from './types'
+import type { Device, Project, Vec2 } from './types'
 
 const S = () => useStore.getState()
+const sameP = (a: Vec2, b: Vec2) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6
+
+/** Calcula dónde quedaría un equipo al soltarlo en (x, z): dentro de un rack, pegado a un muro o libre. */
+function settle(p: Project, d: Device, x: number, z: number): Partial<Device> {
+  const t = typeOf(p, d.typeId)
+  if (t.rackable) {
+    const rack = rackAt(p, x, z, d.id)
+    if (rack) return { rackId: rack.id, u: d.rackId === rack.id ? d.u : freeU(p, rack, t, d.id) }
+  }
+  if (t.wallMount) {
+    const w = wallMountSnap(p, t, x, z)
+    if (w) return { rackId: undefined, u: undefined, pos: [w.x, d.rackId ? t.mountY : d.pos[1], w.z], rotY: w.rotY }
+  }
+  const step = Math.min(0.25, S().snapStep)
+  return { rackId: undefined, u: undefined, pos: [snap(x, step), d.rackId ? t.mountY : d.pos[1], snap(z, step)] }
+}
 
 export function groundHover(x: number, z: number, shift: boolean) {
   const s = S()
+  const pr = s.project
   if (s.dragging) {
-    const p = snapPoint(s.project, x, z, null, false)
-    s.commit((pr) => ({ ...pr, devices: pr.devices.map((d) => (d.id === s.dragging ? { ...d, pos: [p[0], d.pos[1], p[1]] } : d)) }), false)
+    const d = pr.devices.find((v) => v.id === s.dragging)
+    if (d) {
+      const patch = settle(pr, d, x, z)
+      s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, ...patch } : v)) }), false)
+    }
+  } else if (s.rotating) {
+    const d = pr.devices.find((v) => v.id === s.rotating)
+    if (d) {
+      const { pos } = placement(pr, d)
+      let a = Math.atan2(x - pos[0], z - pos[2])
+      if (!shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12)
+      s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, rotY: a } : v)) }), false)
+    }
+  } else if (s.dragEnd) {
+    const { id, end, at } = s.dragEnd
+    const w = pr.walls.find((v) => v.id === id)
+    if (w) {
+      const other = end === 'a' ? w.b : w.a
+      const sn = snapWall(pr, x, z, other, s.snapStep, shift, at)
+      const np = sn.p
+      s.commit((p) => ({ ...p, walls: p.walls.map((v) => ({ ...v, a: sameP(v.a, at) ? np : v.a, b: sameP(v.b, at) ? np : v.b })) }), false)
+      s.set({ dragEnd: { id, end, at: np }, hover: np, snapInfo: sn })
+      return
+    }
   }
-  s.set({ hover: snapPoint(s.project, x, z, s.wallStart, shift) })
+  if (s.tool.t === 'wall') {
+    const sn = snapWall(pr, x, z, s.wallStart, s.snapStep, shift)
+    s.set({ hover: sn.p, snapInfo: sn })
+  } else {
+    s.set({ hover: [snap(x, 0.05), snap(z, 0.05)], snapInfo: null })
+  }
 }
 
 export function groundClick(x: number, z: number, shift: boolean) {
   const s = S()
   const { tool, project } = s
   if (tool.t === 'wall') {
-    const p = snapPoint(project, x, z, s.wallStart, shift)
+    const p = snapWall(project, x, z, s.wallStart, s.snapStep, shift).p
     if (s.wallStart) {
-      if (p[0] === s.wallStart[0] && p[1] === s.wallStart[1]) return
+      if (sameP(p, s.wallStart)) return
       const a = s.wallStart
-      s.commit((pr) => ({ ...pr, walls: [...pr.walls, { id: uid(), a, b: p, height: 3, thickness: 0.15 }] }))
+      s.commit((pr) => ({ ...pr, walls: [...pr.walls, { id: uid(), a, b: p, height: s.wallHeight, thickness: 0.15 }] }))
+      // si cerramos sobre un extremo existente, terminamos la cadena
+      const closes = project.walls.some((w) => sameP(w.a, p) || sameP(w.b, p))
+      s.set({ wallStart: closes ? null : p })
+    } else {
+      s.set({ wallStart: p })
     }
-    s.set({ wallStart: p })
   } else if (tool.t === 'place') {
     placeDevice(tool.typeId, x, z)
   } else if (tool.t === 'connect') {
@@ -33,19 +81,16 @@ export function groundClick(x: number, z: number, shift: boolean) {
   }
 }
 
-function placeDevice(typeId: string, x: number, z: number) {
+export function placeDevice(typeId: string, x: number, z: number) {
   const s = S()
   const pr = s.project
   const t = typeOf(pr, typeId)
-  const [px, pz] = snapPoint(pr, x, z, null, false)
   const count = pr.devices.filter((d) => d.typeId === typeId).length + 1
-  const dev: Device = { id: uid(), typeId, name: `${t.name} ${count}`, pos: [px, t.mountY, pz], rotY: 0 }
+  let dev: Device = { id: uid(), typeId, name: `${t.name} ${count}`, pos: [x, t.mountY, z], rotY: 0 }
   if (t.kind === 'ap') dev.coverage = t.coverage
-  if (t.kind === 'camera') { dev.fov = t.fov; dev.range = t.range; dev.tilt = 0.3 }
-  if (t.rackable) {
-    const rack = pr.devices.find((d) => typeOf(pr, d.typeId).kind === 'rack' && Math.hypot(d.pos[0] - x, d.pos[2] - z) < 0.8)
-    if (rack) { dev.rackId = rack.id; dev.u = freeU(pr, rack, t) }
-  }
+  if (t.kind === 'camera') { dev.fov = t.fov; dev.range = t.range; dev.tilt = 0.35 }
+  dev = { ...dev, ...settle(pr, dev, x, z) }
+  if (!dev.rackId) dev.pos = [dev.pos[0], t.mountY, dev.pos[2]]
   s.commit((p) => ({ ...p, devices: [...p.devices, dev] }))
   s.set({ selected: dev.id })
 }
@@ -69,6 +114,27 @@ export function startDrag(id: string) {
   s.set({ dragging: id, selected: id })
 }
 
+export function startRotate(id: string) {
+  const s = S()
+  s.commit((p) => p)
+  s.set({ rotating: id })
+}
+
+export function startDragEnd(id: string, end: 'a' | 'b') {
+  const s = S()
+  const w = s.project.walls.find((v) => v.id === id)
+  if (!w) return
+  s.commit((p) => p)
+  s.set({ dragEnd: { id, end, at: end === 'a' ? w.a : w.b } })
+}
+
+export function rotateSelected(deg: number) {
+  const s = S()
+  const d = s.project.devices.find((v) => v.id === s.selected)
+  if (!d || d.rackId) return
+  patchDevice(d.id, { rotY: d.rotY + (deg * Math.PI) / 180 })
+}
+
 export function removeSelected() {
   const s = S()
   const id = s.selected
@@ -86,6 +152,7 @@ export function removeSelected() {
       walls: p.walls.filter((w) => w.id !== id),
       devices,
       conns: p.conns.filter((c) => c.id !== id && c.from !== id && c.to !== id),
+      buildings: (p.buildings ?? []).filter((b) => b.id !== id),
     }
   })
   s.set({ selected: null })

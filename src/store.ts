@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { sampleProject } from './sample'
 import type { CableKind, Project, Route, Tool, Vec2 } from './types'
+import type { Snap } from './geometry'
 
 const LS = 'netmodel.project.v1'
 
@@ -31,6 +32,11 @@ interface State {
   wallStart: Vec2 | null
   hover: Vec2 | null
   dragging: string | null
+  rotating: string | null
+  dragEnd: { id: string; end: 'a' | 'b'; at: Vec2 } | null
+  snapStep: number
+  wallHeight: number
+  snapInfo: Snap | null
   set: (p: Partial<State>) => void
   commit: (fn: (p: Project) => Project, record?: boolean) => void
   undo: () => void
@@ -52,6 +58,11 @@ export const useStore = create<State>((set) => ({
   wallStart: null,
   hover: null,
   dragging: null,
+  rotating: null,
+  dragEnd: null,
+  snapStep: 0.5,
+  wallHeight: 3,
+  snapInfo: null,
   set: (p) => set(p),
   commit: (fn, record = true) =>
     set((s) => ({

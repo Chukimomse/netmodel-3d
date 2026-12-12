@@ -104,3 +104,6 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .anc>.clbl{transform:translate(-50%,-50%);display:inline-block}
 .clbl.ghost{pointer-events:none}
 .stage.dragging .anc>*{pointer-events:none}
+.rotrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;align-items:end}
+.rotrow button{white-space:nowrap}
+.clbl{font-size:10px;padding:0 6px}

@@ -15,14 +15,14 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 
 ## Funciones
 - Muros en planta 2D que se levantan en 3D, con material (atenuación Wi‑Fi en dB)
-- Catálogo de equipos y equipos propios creados a partir de una foto
+- Muros con imán estilo draw.io: paso configurable, extremos, bordes de muro, guías de alineación y 0/45/90°; extremos editables arrastrando
+- Catálogo genérico (rack, gabinete, switch, router, AP, cámara, antena PtP) con encaje físico: a la pared y dentro del rack
+- Rotación con manija en la escena (15°, Shift libre) o tecla R
+- Zona de visión de cámaras sobre el piso (zona ciega, reconocimiento, detección) cortada por muros
 - Conexiones UTP / fibra / radioenlace con longitud y avisos (90 m en cobre, línea de vista)
 - Mapa de calor Wi‑Fi (modelo log‑distancia + pérdida por muro), pulso animado y rayos
-- "Seleccionar lugar del mapa": recuadro sobre imagen satelital (Esri World Imagery) que pasa a ser el suelo a escala real, y edificios de OpenStreetMap extruidos en 3D
+- Plano de fondo a escala (subir imagen). El selector de mapa satelital (`src/MapPicker.tsx`) está desactivado por ahora
 - Guardar / abrir en JSON, lista de materiales copiable a Excel
-
-> El mapa satelital y la búsqueda necesitan internet y funcionan en la versión local (`npm run dev`).
-> En el visor de artifacts de Claude las imágenes externas están bloqueadas.
 
 ## Estructura
 - `src/types.ts` – modelo de datos del proyecto (muros, equipos, conexiones)
@@ -34,8 +34,9 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 - `src/Scene.tsx` – escena 3D (react-three-fiber)
 - `src/wifi.ts` – modelo de propagación Wi‑Fi y mapa de calor
 - `src/MapPicker.tsx` – selector de lugar en el mapa satelital y edificios OSM
+- `src/Tools3D.tsx` – cuadrícula adaptable, manija de rotación, manijas de muro, visión de cámaras
 - `src/Labels.tsx` – etiquetas de tamaño fijo sobre el lienzo
 - `src/Panels.tsx` – paneles: herramientas, propiedades, materiales, guardar/abrir
 
 ## Atajos
-V seleccionar · W muro · C conectar · 2 / 3 cambiar vista · Supr borrar · Esc cancelar · Ctrl+Z / Ctrl+Y
+V seleccionar · W muro · C conectar · R girar 90° (Shift+R al revés) · 2 / 3 cambiar vista · Supr borrar · Esc cancelar · Ctrl+Z / Ctrl+Y

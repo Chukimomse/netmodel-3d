@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { patchDevice, removeSelected } from './actions'
+import { patchDevice, removeSelected, rotateSelected } from './actions'
 import { CABLES, KIND_ABBR, KIND_COLOR, KIND_LABEL } from './catalog'
-import { allTypes, anchor, connLength, deg, deviceById, fmtM, placement, rad, typeOf, uid, wallLen, wallsCrossed } from './geometry'
+import { allTypes, anchor, connLength, deg, deviceById, fmtM, placement, rad, typeOf, wallLen, wallsCrossed } from './geometry'
 import { sampleProject } from './sample'
 import { useStore } from './store'
-import { shrinkImage } from './textures'
-import type { Building, CableKind, Device, DeviceType, Kind, Project, Route, Wall } from './types'
+import type { Building, CableKind, Device, Project, Route, Wall } from './types'
 import { DEFAULT_LOSS, WALL_MATERIALS } from './wifi'
 import { buildingToWalls } from './MapPicker'
 
@@ -26,7 +25,7 @@ function NumField({ label, value, onChange, step = 0.1, unit }: { label: string;
 
 /* ---------------- Barra superior ---------------- */
 
-export function TopBar({ onSave, onOpen, onMap }: { onSave: () => void; onOpen: () => void; onMap: () => void }) {
+export function TopBar({ onSave, onOpen }: { onSave: () => void; onOpen: () => void; onMap?: () => void }) {
   const name = useStore((s) => s.project.name)
   const view = useStore((s) => s.view)
   const show = useStore((s) => s.show)
@@ -51,7 +50,6 @@ export function TopBar({ onSave, onOpen, onMap }: { onSave: () => void; onOpen: 
         {T('labels', 'Etiquetas')}{T('cables', 'Cables')}{T('coverage', 'Cobertura Wi‑Fi')}{show.coverage && T('pulse', 'Pulso')}{show.coverage && T('rays', 'Rayos')}{T('cones', 'Visión cámaras')}{T('glass', 'Muros translúcidos')}
       </div>
       <div className="grp end">
-        <button onClick={onMap}>Seleccionar lugar del mapa</button>
         <button onClick={() => { commit(() => ({ ...sampleProject(), walls: [], devices: [], conns: [], name: 'Proyecto nuevo', customTypes: useStore.getState().project.customTypes })); set({ selected: null }) }}>Nuevo</button>
         <button onClick={() => { commit(() => sampleProject()); set({ selected: null }) }}>Ejemplo</button>
         <button onClick={onOpen}>Abrir</button>
@@ -68,6 +66,8 @@ export function LeftPanel() {
   const cable = useStore((s) => s.cable)
   const route = useStore((s) => s.route)
   const project = useStore((s) => s.project)
+  const snapStep = useStore((s) => s.snapStep)
+  const wallHeight = useStore((s) => s.wallHeight)
   const set = useStore.getState().set
   const tb = (t: 'select' | 'wall' | 'connect', l: string, k: string) => (
     <button className={'tool' + (tool.t === t ? ' on' : '')} onClick={() => set({ tool: { t } as never, wallStart: null, pendingFrom: null })}>
@@ -82,6 +82,19 @@ export function LeftPanel() {
         {tb('wall', 'Dibujar muro', 'W')}
         {tb('connect', 'Conectar equipos', 'C')}
       </div>
+      {tool.t === 'wall' && (
+        <div className="sub">
+          <div className="row2">
+            <label className="fld"><span>Imán / paso</span>
+              <select value={snapStep} onChange={(e) => set({ snapStep: +e.target.value })}>
+                {[0.1, 0.25, 0.5, 1, 2].map((v) => <option key={v} value={v}>{v} m</option>)}
+              </select>
+            </label>
+            <NumField label="Altura muro" unit="m" value={wallHeight} onChange={(v) => set({ wallHeight: Math.max(0.2, v) })} />
+          </div>
+          <p className="hint">Se pega a extremos (verde) y a muros (celeste), se alinea con otros extremos y endereza a 0/45/90°. Mantén Shift para dibujar libre.</p>
+        </div>
+      )}
       {tool.t === 'connect' && (
         <div className="sub">
           <label className="fld"><span>Cable</span>
@@ -100,7 +113,7 @@ export function LeftPanel() {
       )}
       <h3>Equipos</h3>
       <div className="lib">
-        {allTypes(project).map((t) => (
+        {allTypes(project).filter((t) => !t.hidden).map((t) => (
           <button key={t.id} className={'item' + (tool.t === 'place' && tool.typeId === t.id ? ' on' : '')}
             onClick={() => set({ tool: { t: 'place', typeId: t.id }, wallStart: null, pendingFrom: null })} title={`${t.w * 100}×${t.h * 100}×${t.d * 100} cm`}>
             {t.image ? <img src={t.image} alt="" /> : <b style={{ background: KIND_COLOR[t.kind] }}>{KIND_ABBR[t.kind]}</b>}
@@ -108,73 +121,7 @@ export function LeftPanel() {
           </button>
         ))}
       </div>
-      <CustomDevice />
     </aside>
-  )
-}
-
-function CustomDevice() {
-  const [open, setOpen] = useState(false)
-  const [img, setImg] = useState<{ url: string; ratio: number } | null>(null)
-  const [f, setF] = useState({ name: '', kind: 'ap' as Kind, w: 20, h: 4, d: 20, color: '#e5e7eb', ports: 0, rackable: false })
-  const fileRef = useRef<HTMLInputElement>(null)
-  const onImage = async (file: Blob) => {
-    const r = await shrinkImage(file)
-    setImg(r)
-    setOpen(true)
-    setF((x) => ({ ...x, h: Math.round(x.w * r.ratio * 10) / 10 }))
-  }
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const it = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'))
-      const file = it?.getAsFile()
-      if (file) { e.preventDefault(); onImage(file) }
-    }
-    window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
-  }, [])
-  const add = () => {
-    const t: DeviceType = {
-      id: 'u_' + uid(), name: f.name || 'Equipo propio', kind: f.kind, w: f.w / 100, h: f.h / 100, d: f.d / 100,
-      color: f.color, mountY: f.kind === 'ap' ? 2.8 : f.kind === 'camera' ? 3 : f.kind === 'rack' ? 0 : 1,
-      ports: f.ports || undefined, rackable: f.rackable, image: img?.url,
-      coverage: f.kind === 'ap' ? 15 : undefined, fov: f.kind === 'camera' ? 90 : undefined, range: f.kind === 'camera' ? 20 : undefined,
-    }
-    useStore.getState().commit((p) => ({ ...p, customTypes: [...p.customTypes, t] }))
-    useStore.getState().set({ tool: { t: 'place', typeId: t.id } })
-    setOpen(false); setImg(null); setF((x) => ({ ...x, name: '' }))
-  }
-  return (
-    <div className={'custom' + (open ? ' open' : '')}>
-      <button className="addbtn" onClick={() => setOpen(!open)}>{open ? 'Cerrar' : '+ Crear equipo propio con foto'}</button>
-      {open && (
-        <div className="cform">
-          <div className="drop" onClick={() => fileRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const file = e.dataTransfer.files[0]; if (file) onImage(file) }}>
-            {img ? <img src={img.url} alt="Foto de referencia" /> : <span>Arrastra, elige o pega (Ctrl+V) una foto del frente del equipo</span>}
-          </div>
-          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && onImage(e.target.files[0])} />
-          <label className="fld"><span>Nombre</span><input value={f.name} placeholder="TP-Link EAP650" onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-          <label className="fld"><span>Tipo</span>
-            <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Kind, rackable: ['switch', 'router', 'patch'].includes(e.target.value) })}>
-              {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-            </select>
-          </label>
-          <div className="row3">
-            <NumField label="Ancho" unit="cm" value={f.w} step={1} onChange={(w) => setF({ ...f, w, h: img ? Math.round(w * img.ratio * 10) / 10 : f.h })} />
-            <NumField label="Alto" unit="cm" value={f.h} step={0.5} onChange={(h) => setF({ ...f, h })} />
-            <NumField label="Fondo" unit="cm" value={f.d} step={1} onChange={(d) => setF({ ...f, d })} />
-          </div>
-          {img && <p className="hint">El alto se calcula con la proporción de la foto: así la imagen no se deforma en la cara frontal.</p>}
-          <div className="row3">
-            <label className="fld"><span>Color</span><input type="color" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} /></label>
-            <NumField label="Puertos" value={f.ports} step={1} onChange={(ports) => setF({ ...f, ports })} />
-            <label className="fld chk"><input type="checkbox" checked={f.rackable} onChange={(e) => setF({ ...f, rackable: e.target.checked })} /><span>Va en rack</span></label>
-          </div>
-          <button className="pri" onClick={add}>Agregar a la librería</button>
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -232,7 +179,12 @@ function DeviceProps({ d, p }: { d: Device; p: Project }) {
             <NumField label="Altura" unit="m" value={d.pos[1]} onChange={(v) => up({ pos: [d.pos[0], v, d.pos[2]] })} />
             <NumField label="Z" unit="m" value={d.pos[2]} onChange={(v) => up({ pos: [d.pos[0], d.pos[1], v] })} />
           </div>
-          <NumField label="Rotación" unit="°" step={15} value={deg(d.rotY)} onChange={(v) => up({ rotY: rad(v) })} />
+          <div className="rotrow">
+            <button onClick={() => rotateSelected(-90)} title="Girar 90° a la izquierda (Shift+R)">⟲ 90°</button>
+            <NumField label="Orientación" unit="°" step={15} value={((deg(d.rotY) % 360) + 360) % 360} onChange={(v) => up({ rotY: rad(v) })} />
+            <button onClick={() => rotateSelected(90)} title="Girar 90° a la derecha (R)">90° ⟳</button>
+          </div>
+          <p className="hint">También puedes girarlo arrastrando la perilla naranja que aparece sobre el equipo.</p>
         </>
       )}
       {t.kind === 'ap' && (
@@ -240,6 +192,9 @@ function DeviceProps({ d, p }: { d: Device; p: Project }) {
           <label className="fld chk"><input type="checkbox" checked={d.showCoverage !== false} onChange={(e) => up({ showCoverage: e.target.checked })} /><span>Mostrar cobertura de este AP</span></label>
           <NumField label="Radio de cobertura (señal −75 dBm sin muros)" unit="m" value={d.coverage ?? t.coverage ?? 15} step={1} onChange={(v) => up({ coverage: v })} />
         </>
+      )}
+      {t.kind === 'camera' && (
+        <label className="fld chk"><input type="checkbox" checked={d.showCoverage !== false} onChange={(e) => up({ showCoverage: e.target.checked })} /><span>Mostrar zona de visión</span></label>
       )}
       {t.kind === 'camera' && (
         <div className="row3">
@@ -357,7 +312,7 @@ function GroundProps() {
   }
   return (
     <div className="ground">
-      <h3>Fondo del mapa</h3>
+      <h3>Plano de fondo</h3>
       {g ? (
         <>
           <p className="meta">{g.source ?? 'Imagen'} · {g.w.toFixed(0)} × {g.d.toFixed(0)} m{g.lat !== undefined ? ` · ${g.lat.toFixed(5)}, ${g.lon!.toFixed(5)}` : ''}</p>
@@ -366,7 +321,7 @@ function GroundProps() {
           </label>
           <button onClick={() => s.commit((p) => ({ ...p, ground: undefined }))}>Quitar fondo</button>
         </>
-      ) : <p className="hint">Usa "Seleccionar lugar del mapa" o sube una imagen (plano o captura) indicando su ancho real.</p>}
+      ) : <p className="hint">Sube una imagen (plano o captura) indicando su ancho real para dibujar encima.</p>}
       {nb > 0 && <button onClick={() => s.commit((p) => ({ ...p, buildings: [] }))}>Quitar {nb} edificios</button>}
       <div className="row2">
         <NumField label="Ancho real de la imagen" unit="m" value={w} step={1} onChange={setW} />
