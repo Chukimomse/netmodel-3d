@@ -188,9 +188,12 @@ export function choosePort(id: string, port: number | undefined) {
   const d = s.project.devices.find((v) => v.id === id)
   if (!d) return
   const pr = s.project
-  const pt = port ?? autoPort(pr, d, s.cable)
-  if (!s.pendingFrom) return s.set({ pendingFrom: id, pendingPort: pt, selected: id, portPick: null })
-  const c: Conn = { id: uid(), from: s.pendingFrom, to: id, cable: s.cable, route: s.route, fromPort: s.pendingPort, toPort: pt }
+  if (!s.pendingFrom) return s.set({ pendingFrom: id, pendingPort: port ?? autoPort(pr, d, s.cable), pendingAuto: port === undefined, selected: id, portPick: null })
+  // con los dos extremos conocidos se recalculan los puertos automáticos (el lado del patch panel depende del otro equipo)
+  const A = pr.devices.find((v) => v.id === s.pendingFrom)
+  const fromPort = s.pendingAuto && A ? autoPort(pr, A, s.cable, undefined, d) : s.pendingPort
+  const pt = port ?? autoPort(pr, d, s.cable, undefined, A)
+  const c: Conn = { id: uid(), from: s.pendingFrom, to: id, cable: s.cable, route: s.route, fromPort, toPort: pt }
   s.commit((p) => ({ ...p, conns: [...p.conns, c] }))
   s.set({ pendingFrom: null, pendingPort: undefined, portPick: null, selected: c.id })
 }
@@ -221,9 +224,9 @@ export function ensurePorts(p: Project): Project {
     if (c.cable === 'radio' || (c.fromPort !== undefined && c.toPort !== undefined)) continue
     const A = cur.devices.find((d) => d.id === c.from), B = cur.devices.find((d) => d.id === c.to)
     if (!A || !B) continue
-    const fp = c.fromPort ?? autoPort(cur, A, c.cable, c.id)
+    const fp = c.fromPort ?? autoPort(cur, A, c.cable, c.id, B)
     const withFrom = { ...cur, conns: cur.conns.map((x) => (x.id === c.id ? { ...x, fromPort: fp } : x)) }
-    const tp = c.toPort ?? autoPort(withFrom, B, c.cable, c.id)
+    const tp = c.toPort ?? autoPort(withFrom, B, c.cable, c.id, A)
     cur = { ...withFrom, conns: withFrom.conns.map((x) => (x.id === c.id ? { ...x, toPort: tp } : x)) }
   }
   return cur

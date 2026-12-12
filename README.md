@@ -35,7 +35,8 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 - Superficies válidas de montaje (`src/mounting.ts`): AP en techo o muro, cámara bullet en muro, rack en piso o muro, equipos de 19" en rack/escritorio/piso
 - Latiguillos cortos dentro del mismo rack (largo comercial), cables por el muro más cercano siguiendo las esquinas, LED de actividad que parpadean en puertos conectados
 - Dibujar: menú Muro / Piso / Techo; los puntos caen siempre en la cuadrícula; losas y techos apoyados sobre los muros; el techo agrega luces movibles y se vuelve translúcido visto desde arriba
-- Joystick de navegación (solo actúa al arrastrar dentro del círculo) y Esc suelta cualquier herramienta
+- Joystick de navegación semitransparente al centro de la escena (solo actúa al arrastrar dentro del círculo; se oculta al usar otra herramienta) y Esc suelta cualquier herramienta
+- Patch panel real: el cableado horizontal entra por la parte trasera y del frente sale el latiguillo al switch (mismo número de puerto); los latiguillos pasan por el organizador que haya entre ambos, que brilla al cablear o al seleccionar el cable
 - Etiquetas que no se enciman: al alejar se ocultan las que chocan y reaparecen al acercar
 
 ## Estructura

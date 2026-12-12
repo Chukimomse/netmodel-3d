@@ -29,6 +29,13 @@ export default function App() {
   const project = useStore((s) => s.project)
   const drawKind = useStore((s) => s.drawKind)
   const notice = useStore((s) => s.notice)
+  const connectTip = useStore((s) => {
+    if (s.tool.t !== 'connect' || !s.pendingFrom) return ''
+    const P = s.project.devices.find((v) => v.id === s.pendingFrom)
+    if (!P) return ''
+    if (!P.rackId) return 'el cable horizontal entra por detrás del patch panel (brilla)'
+    return 'el latiguillo pasa por el organizador del rack (brilla)'
+  })
   const [dropping, setDropping] = useState(false)
   useEffect(() => {
     if (!notice) return
@@ -93,8 +100,8 @@ export default function App() {
           <span>{view === '2d' ? 'Arrastra para desplazar · rueda para zoom' : 'Arrastra para girar · clic derecho para desplazar · rueda para zoom'}</span>
           {hover && <span className="xy">{sig > -90 ? `Wi‑Fi ${sig.toFixed(0)} dBm (${quality(sig)}) · ` : ''}X {hover[0].toFixed(2)} · Z {hover[1].toFixed(2)} m</span>}
         </div>
-        <Joystick />
-        {tool !== 'select' && <div className="toolhint">{TOOL_NAME[tool === 'wall' ? drawKind : tool]} · <kbd>Esc</kbd> para soltar la herramienta</div>}
+        {tool === 'select' && !dragging && <Joystick />}
+        {tool !== 'select' && <div className="toolhint">{TOOL_NAME[tool === 'wall' ? drawKind : tool]}{connectTip ? ` · ${connectTip}` : ''} · <kbd>Esc</kbd> para soltar la herramienta</div>}
         {notice && <div className="notice" key={notice.n}>{notice.msg}</div>}
         {wallBlock && <div className="toast">El muro detuvo el equipo. Suelta y vuelve a arrastrar para atravesarlo.</div>}
         {coverage && (

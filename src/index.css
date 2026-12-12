@@ -140,8 +140,9 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .tool.drawsel select option{background:#161b22;color:#e5e7eb}
 .tool.drawsel.on{border-color:var(--acc);background:#2a1a0e}
 /* joystick de navegación */
-.joy{position:absolute;right:12px;bottom:44px;z-index:6;display:flex;align-items:flex-end;gap:6px;user-select:none}
-.joy-base{position:relative;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle,#1b222d 0,#121821 70%);border:2px solid #dc2626;box-shadow:0 4px 14px rgba(0,0,0,.5);touch-action:none;cursor:grab}
+.joy{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;user-select:none;pointer-events:none;opacity:.35;transition:opacity .15s}
+.joy:hover,.joy.on{opacity:.85}
+.joy-base{pointer-events:auto;position:relative;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle,rgba(27,34,45,.55) 0,rgba(18,24,33,.35) 70%);border:2px solid #dc2626;box-shadow:0 4px 14px rgba(0,0,0,.5);touch-action:none;cursor:grab}
 .joy-base:active{cursor:grabbing}
 .joy-base span{position:absolute;font-size:9px;color:#64748b;pointer-events:none}
 .joy-n{top:5px;left:50%;transform:translateX(-50%)}.joy-s{bottom:5px;left:50%;transform:translateX(-50%)}
@@ -166,3 +167,4 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .ru.fit span{color:#4ade80;opacity:0;transition:opacity .1s}.ru.fit:hover span{opacity:1}
 .ru.fit:hover{background:#14301f}
 .ru:disabled{opacity:1}
+.ppg button.back{box-shadow:inset 0 -3px 0 #a78bfa}

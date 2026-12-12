@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { centerAll, ensurePorts, focusDevice, notify, patchDevice, removeSelected, reorderPorts, rotateSelected, setRackU } from './actions'
-import { autoPort, portsOf, recommend, usedPorts } from './ports'
+import { autoPort, connSide, isPatch, portsOf, recommend, usedPorts } from './ports'
 import { CABLES, CATEGORIES, KIND_ABBR, KIND_COLOR, KIND_LABEL } from './catalog'
 import { allTypes, anchor, connLength, deg, deviceById, fitsAt, fmtM, freeU, placement, rackMap, rackUnits, rad, typeOf, uSize, wallLen, wallsCrossed } from './geometry'
 import { sampleProject } from './sample'
@@ -377,11 +377,14 @@ function WallProps({ w }: { w: Wall }) {
 
 function PortSelect({ label, d, p, connId, value, onChange, cable }: { label: string; d: Device; p: Project; connId: string; value?: number; onChange: (v: number | undefined) => void; cable: CableKind }) {
   const ports = portsOf(typeOf(p, d.typeId))
-  const used = usedPorts(p, d.id, connId)
+  const conn = p.conns.find((x) => x.id === connId)
+  const side = conn ? connSide(p, conn, d.id) : 'front'
+  const other = conn ? deviceById(p, conn.from === d.id ? conn.to : conn.from) : undefined
+  const used = usedPorts(p, d.id, connId, side)
   if (!ports.length) return <p className="meta">{d.name}: sin puertos</p>
   return (
-    <label className="fld"><span>{label}</span>
-      <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? autoPort(p, d, cable, connId) : +e.target.value)}>
+    <label className="fld"><span>{label}{isPatch(p, d) ? (side === 'back' ? ' · parte trasera' : ' · frente') : ''}</span>
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? autoPort(p, d, cable, connId, other) : +e.target.value)}>
         <option value="">Automático</option>
         {ports.map((pt, i) => <option key={i} value={i} disabled={used.has(i)}>{pt.name}{pt.kind === 'sfp' ? ' (SFP)' : ''}{used.has(i) ? ' · ocupado' : ''}</option>)}
       </select>
@@ -511,16 +514,18 @@ function PortGrid({ d, p }: { d: Device; p: Project }) {
   const ports = portsOf(typeOf(p, d.typeId))
   if (ports.length < 2) return null
   const used = usedPorts(p, d.id)
+  const patch = isPatch(p, d)
+  const back = patch ? usedPorts(p, d.id, undefined, 'back') : new Map()
   return (
     <div className="ports">
-      <h3>Puertos ({used.size}/{ports.length} usados)</h3>
+      <h3>Puertos ({used.size}/{ports.length} usados{patch ? ` al frente · ${back.size} con cable trasero` : ''})</h3>
       <div className="ppg">
         {ports.map((pt, i) => {
           const c = used.get(i)
           const other = c ? deviceById(p, c.from === d.id ? c.to : c.from) : undefined
           return (
-            <button key={i} className={pt.kind + (c ? ' used' : '')} style={c ? { background: CABLES[c.cable].color } : undefined}
-              title={c ? `${pt.name} → ${other?.name} (${CABLES[c.cable].name})` : `${pt.name} libre`}
+            <button key={i} className={pt.kind + (c ? ' used' : '') + (back.has(i) ? ' back' : '')} style={c ? { background: CABLES[c.cable].color } : undefined}
+              title={(c ? `${pt.name} → ${other?.name} (${CABLES[c.cable].name})` : `${pt.name} libre al frente`) + (back.has(i) ? ` · detrás: ${deviceById(p, back.get(i).from === d.id ? back.get(i).to : back.get(i).from)?.name}` : '')}
               onClick={() => c && useStore.getState().set({ selected: c.id })}>{pt.name}</button>
           )
         })}

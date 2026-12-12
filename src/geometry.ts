@@ -1,5 +1,5 @@
 import { CATALOG, U } from './catalog'
-import { portPoint } from './ports'
+import { isPatch, portPoint } from './ports'
 import type { Conn, Device, DeviceType, Project, Vec2, Vec3, Wall } from './types'
 
 export const GRID = 0.25
@@ -48,9 +48,9 @@ export function sameRack(a: Device, b: Device) {
   return (ra && ra === rb) || ra === b.id || rb === a.id
 }
 
-function rackSide(p: Project, rack: Device, y: number): Vec3 {
+function rackSide(p: Project, rack: Device, y: number, rear = false): Vec3 {
   const rt = typeOf(p, rack.typeId)
-  const lx = rt.w / 2 - 0.045, lz = rt.d / 2 - 0.06
+  const lx = rt.w / 2 - 0.045, lz = rear ? -(rt.d / 2 - 0.06) : rt.d / 2 - 0.06
   const s = Math.sin(rack.rotY), c = Math.cos(rack.rotY)
   return [rack.pos[0] + lx * c + lz * s, y, rack.pos[2] - lx * s + lz * c]
 }
@@ -159,36 +159,80 @@ function wallRoute(p: Project, from: Vec3, to: Vec3, y: number): Vec3[] | null {
 export function connPoints(p: Project, c: Conn): Vec3[] {
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
   if (!A || !B) return []
-  const a = portPoint(p, A, c.fromPort), b = portPoint(p, B, c.toPort)
-  if (c.cable === 'radio' || c.route === 'recta') return [a, b]
+  if (c.cable === 'radio' || c.route === 'recta') return [portPoint(p, A, c.fromPort), portPoint(p, B, c.toPort)]
   const rA = A.rackId ? deviceById(p, A.rackId) : undefined
   const rB = B.rackId ? deviceById(p, B.rackId) : undefined
   const sr = (rA && rA === rB) ? rA : rA && rA.id === B.id ? rA : rB && rB.id === A.id ? rB : undefined
-  if (sr) {
-    const fx = Math.sin(sr.rotY), fz = Math.cos(sr.rotY)
-    const fa = portPoint(p, A, c.fromPort, 0.025), fb = portPoint(p, B, c.toPort, 0.025)
-    const bow = 0.04 + Math.min(0.08, Math.abs(fa[1] - fb[1]) * 0.25)
-    const mid: Vec3 = [(fa[0] + fb[0]) / 2 + fx * bow, Math.min(fa[1], fb[1]) - 0.015, (fa[2] + fb[2]) / 2 + fz * bow]
-    return [a, ...bezier(fa, mid, fb), b]
-  }
-  const fa = portPoint(p, A, c.fromPort, 0.08), fb = portPoint(p, B, c.toPort, 0.08)
+  if (sr) return patchCord(p, c, A, B, sr)
+  // cableado horizontal: en un patch panel entra por la parte trasera
+  const backA = isPatch(p, A), backB = isPatch(p, B)
+  const a = portPoint(p, A, c.fromPort, 0, backA), b = portPoint(p, B, c.toPort, 0, backB)
+  const fa = portPoint(p, A, c.fromPort, 0.08, backA), fb = portPoint(p, B, c.toPort, 0.08, backB)
   const t = p.trayHeight
-  const chain = (pt: Vec3, f: Vec3, r?: Device): Vec3[] => {
+  const chain = (pt: Vec3, f: Vec3, r: Device | undefined, rear: boolean): Vec3[] => {
     const out: Vec3[] = [pt, f]
     if (r) {
       const top = r.pos[1] + typeOf(p, r.typeId).h + 0.05
-      out.push(rackSide(p, r, f[1]), rackSide(p, r, top))
+      out.push(rackSide(p, r, f[1], rear), rackSide(p, r, top, rear))
     }
     const last = out[out.length - 1]
     out.push([last[0], Math.max(t, last[1]), last[2]])
     return out
   }
-  const ca = chain(a, fa, rA), cb = chain(b, fb, rB).reverse()
+  const ca = chain(a, fa, rA, backA), cb = chain(b, fb, rB, backB).reverse()
   const ea = ca[ca.length - 1], eb = cb[0]
   const ty = Math.max(ea[1], eb[1])
   const along = wallRoute(p, ea, eb, ty)
   if (along) return [...ca.slice(0, -1), [ea[0], ty, ea[2]], ...along, [eb[0], ty, eb[2]], ...cb.slice(1)]
   return [...ca.slice(0, -1), [ea[0], ty, ea[2]], [eb[0], ty, ea[2]], [eb[0], ty, eb[2]], ...cb.slice(1)]
+}
+
+/** Organizador de cables del rack que queda entre los dos equipos (o pegado a uno de ellos). */
+export function organizerBetween(p: Project, A: Device, B: Device): Device | undefined {
+  const rack = A.rackId ?? B.rackId
+  if (!rack || !A.u || !B.u) return undefined
+  const ua = [A.u, A.u + uSize(typeOf(p, A.typeId)) - 1], ub = [B.u, B.u + uSize(typeOf(p, B.typeId)) - 1]
+  const lo = Math.min(ua[1], ub[1]), hi = Math.max(ua[0], ub[0])
+  const orgs = p.devices.filter((d) => d.rackId === rack && d.u && typeOf(p, d.typeId).kind === 'organizer')
+  const mid = (lo + hi) / 2
+  return orgs.filter((o) => o.u! >= Math.min(lo, hi) - 1 && o.u! <= Math.max(lo, hi) + 1)
+    .sort((x, y) => Math.abs(x.u! - mid) - Math.abs(y.u! - mid))[0]
+}
+
+/** Organizador por el que pasa una conexión (para resaltarlo). */
+export function connOrganizer(p: Project, c: Conn): Device | undefined {
+  const A = deviceById(p, c.from), B = deviceById(p, c.to)
+  if (!A || !B || c.cable === 'radio' || c.route === 'recta' || !A.rackId || A.rackId !== B.rackId) return undefined
+  return organizerBetween(p, A, B)
+}
+
+/**
+ * Latiguillo dentro del rack, de frente a frente. Si hay un organizador entre ambos equipos, el cable baja
+ * (o sube) al anillo más cercano, corre por dentro del organizador y sale frente al otro puerto, como en la vida real.
+ */
+function patchCord(p: Project, c: Conn, A: Device, B: Device, rack: Device): Vec3[] {
+  const a = portPoint(p, A, c.fromPort), b = portPoint(p, B, c.toPort)
+  const fx = Math.sin(rack.rotY), fz = Math.cos(rack.rotY)
+  const fa = portPoint(p, A, c.fromPort, 0.025), fb = portPoint(p, B, c.toPort, 0.025)
+  const org = organizerBetween(p, A, B)
+  if (org) {
+    const ot = typeOf(p, org.typeId), { pos } = placement(p, org)
+    const oy = pos[1] + ot.h / 2, depth = ot.d / 2 + 0.03
+    const rings = Array.from({ length: 5 }, (_, i) => -ot.w / 2 + 0.03 + (i * (ot.w - 0.06)) / 4)
+    const s = Math.sin(rack.rotY), co = Math.cos(rack.rotY)
+    // coordenada lateral (a lo ancho del rack) de un punto
+    const lat = (q: Vec3) => (q[0] - pos[0]) * co - (q[2] - pos[2]) * s
+    const ringAt = (q: Vec3): Vec3 => {
+      const x = rings.reduce((m, r) => (Math.abs(r - lat(q)) < Math.abs(m - lat(q)) ? r : m))
+      return [pos[0] + x * co + depth * s, oy, pos[2] - x * s + depth * co]
+    }
+    const ra = ringAt(fa), rb = ringAt(fb)
+    const bend = (q: Vec3, r: Vec3): Vec3 => [(q[0] + r[0]) / 2 + fx * 0.02, (q[1] + r[1]) / 2, (q[2] + r[2]) / 2 + fz * 0.02]
+    return [a, ...bezier(fa, bend(fa, ra), ra, 5), ...bezier(rb, bend(fb, rb), fb, 5), b]
+  }
+  const bow = 0.04 + Math.min(0.08, Math.abs(fa[1] - fb[1]) * 0.25)
+  const mid: Vec3 = [(fa[0] + fb[0]) / 2 + fx * bow, Math.min(fa[1], fb[1]) - 0.015, (fa[2] + fb[2]) / 2 + fz * bow]
+  return [a, ...bezier(fa, mid, fb), b]
 }
 
 /** Largos comerciales de latiguillo (m). */

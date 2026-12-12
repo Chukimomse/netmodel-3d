@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { choosePort, deviceClick, focusDevice, groundClick, groundHover, placeOnDevice, startDrag } from './actions'
 import { CABLES } from './catalog'
-import { connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
+import { connOrganizer, connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
 import { useStore } from './store'
 import { frontTex, topTex } from './textures'
 import type { Building, Conn, Device, DeviceType, Floor, Vec2, Vec3, Wall } from './types'
@@ -96,6 +96,21 @@ function DeviceObj({ d }: { d: Device }) {
     return makeMats(t, used, racked)
   }, [t, usedSig, racked])
   const hl = pending ? '#e879f9' : '#f97316'
+  // al cablear, el patch panel y el organizador del rack brillan para indicar por dónde pasa el cable
+  const glow = useStore((s) => {
+    if (t.kind !== 'organizer' && t.kind !== 'patch') return false
+    const pr = s.project
+    if (s.tool.t === 'connect' && s.pendingFrom && s.pendingFrom !== d.id) {
+      const P = pr.devices.find((v) => v.id === s.pendingFrom)
+      if (!P) return false
+      if (P.rackId) return P.rackId === d.rackId
+      return t.kind === 'patch'
+    }
+    const c = pr.conns.find((x) => x.id === s.selected)
+    if (!c) return false
+    if (connOrganizer(pr, c)?.id === d.id) return true
+    return t.kind === 'patch' && (c.from === d.id || c.to === d.id)
+  })
 
   const handlers = {
     onClick: (e: ThreeEvent<MouseEvent>) => {
@@ -184,8 +199,22 @@ function DeviceObj({ d }: { d: Device }) {
     <group position={pos} rotation-y={rotY} userData={{ devId: d.id }}>
       {body}
       {usedSig && hasPanel(t) && <PortLeds t={t} used={usedSig} />}
+      {glow && <Glow t={t} />}
       {rack && t.kind !== 'shelf' && <MountExtras t={t} mount={d.mount ?? 'bandeja'} rackDepth={typeOf(project, rack.typeId).d} />}
     </group>
+  )
+}
+
+/** Halo celeste que pulsa alrededor de un equipo. */
+function Glow({ t }: { t: DeviceType }) {
+  const m = useRef<THREE.MeshBasicMaterial>(null)
+  useFrame(({ clock }) => { if (m.current) m.current.opacity = 0.18 + 0.17 * Math.sin(clock.elapsedTime * 5) })
+  return (
+    <mesh position={[0, t.h / 2, 0.02]} raycast={() => null} renderOrder={5}>
+      <boxGeometry args={[t.w + 0.05, t.h + 0.015, t.d + 0.08]} />
+      <meshBasicMaterial ref={m} color="#22d3ee" transparent opacity={0.3} depthWrite={false} toneMapped={false} />
+      <Edges color="#67e8f9" />
+    </mesh>
   )
 }
 

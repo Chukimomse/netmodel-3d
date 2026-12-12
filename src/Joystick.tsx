@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { centerAll } from './actions'
 import { navApi } from './Tools3D'
 
 const R = 52 // radio del círculo grande (px)
 const K = 20 // radio de la perilla
 
 /**
- * Joystick de navegación: solo actúa si haces clic DENTRO del círculo y arrastras.
+ * Joystick de navegación, semitransparente y al centro de la escena (sobre el punto de giro).
+ * Solo actúa si haces clic DENTRO del círculo y arrastras; fuera del círculo los clics llegan a la escena.
  * La perilla se mueve con el mouse y la cámara avanza en esa dirección, más rápido cuanto más lejos
  * del centro. Al soltar, la perilla vuelve al centro y la cámara se detiene.
  */
@@ -55,19 +55,12 @@ export default function Joystick() {
   const up = () => { active.current = false; vec.current = [0, 0]; setK([0, 0]) }
 
   return (
-    <div className="joy" aria-label="Navegación">
+    <div className={'joy' + (k[0] || k[1] ? ' on' : '')} aria-label="Navegación">
       <div ref={base} className={'joy-base' + (active.current ? ' on' : '')} onPointerDown={down}
         onPointerMove={(e) => active.current && move(e.clientX, e.clientY)} onPointerUp={up} onPointerCancel={up}
         title="Haz clic dentro del círculo y arrastra para moverte">
         <span className="joy-n">▲</span><span className="joy-s">▼</span><span className="joy-w">◀</span><span className="joy-e">▶</span>
         <div className="joy-knob" style={{ transform: `translate(${k[0]}px,${k[1]}px)` }} />
-      </div>
-      <div className="joy-side">
-        <button onClick={() => navApi.zoom(0.74)} title="Acercar">＋</button>
-        <button onClick={() => navApi.zoom(1.35)} title="Alejar">－</button>
-        <button onClick={() => navApi.orbit(0.35)} title="Girar a la izquierda">⟲</button>
-        <button onClick={() => navApi.orbit(-0.35)} title="Girar a la derecha">⟳</button>
-        <button onClick={centerAll} title="Centrar (F)">◎</button>
       </div>
     </div>
   )

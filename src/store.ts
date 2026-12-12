@@ -41,6 +41,7 @@ interface State {
   manualPorts: boolean
   portPick: string | null
   pendingPort: number | undefined
+  pendingAuto: boolean
   focus: { target: [number, number, number]; radius: number; n: number; dir?: [number, number, number] } | null
   openRack: string | null
   wallBlock: boolean
@@ -78,6 +79,7 @@ export const useStore = create<State>((set) => ({
   manualPorts: false,
   portPick: null,
   pendingPort: undefined,
+  pendingAuto: true,
   focus: null,
   openRack: null,
   wallBlock: false,

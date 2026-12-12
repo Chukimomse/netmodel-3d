@@ -26,6 +26,7 @@ export function sampleProject(): Project {
       { id: 'org1', typeId: 'org1', name: 'Organizador 1', pos: [0, 0, 0], rotY: 0, rackId: 'rack', u: 37, mount: 'tornillos' },
       { id: 'srv1', typeId: 'srv2', name: 'Servidor SCADA', pos: [0, 0, 0], rotY: 0, rackId: 'rack', u: 28, mount: 'tornillos' },
       { id: 'ups1', typeId: 'ups2', name: 'UPS rack', pos: [0, 0, 0], rotY: 0, rackId: 'rack', u: 1, mount: 'tornillos' },
+      { id: 'pc1', typeId: 'desk', name: 'Puesto operador', pos: [-2.5, 0, 2.9], rotY: Math.PI },
       { id: 'ap1', typeId: 'ap', name: 'AP Sala control', pos: [-2.5, 2.8, 0.5], rotY: 0 },
       { id: 'ap2', typeId: 'ap', name: 'AP Oficina', pos: [3.5, 2.8, -1], rotY: 0 },
       { id: 'cam1', typeId: 'cam', name: 'Cámara acceso', pos: [5.6, 2.8, 3.6], rotY: -2.36, tilt: 0.35 },
@@ -38,7 +39,8 @@ export function sampleProject(): Project {
     ],
     conns: [
       { id: 'c1', from: 'rt1', to: 'sw1', cable: 'cat6', route: 'bandeja' },
-      { id: 'c2', from: 'sw1', to: 'pp1', cable: 'cat6', route: 'bandeja' },
+      { id: 'c13', from: 'pc1', to: 'pp1', cable: 'cat6', route: 'bandeja' },
+      { id: 'c2', from: 'pp1', to: 'sw1', cable: 'cat6', route: 'bandeja' },
       { id: 'c12', from: 'sw1', to: 'srv1', cable: 'cat6', route: 'bandeja' },
       { id: 'c3', from: 'sw1', to: 'ap1', cable: 'cat6', route: 'bandeja' },
       { id: 'c4', from: 'sw1', to: 'ap2', cable: 'cat6', route: 'bandeja' },
