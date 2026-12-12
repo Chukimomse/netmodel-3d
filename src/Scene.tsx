@@ -1,0 +1,407 @@
+import { Edges, Grid, Html, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
+import { Canvas, useFrame, type ThreeEvent } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import * as THREE from 'three'
+import { deviceClick, groundClick, groundHover, startDrag } from './actions'
+import { CABLES, KIND_ABBR, KIND_COLOR } from './catalog'
+import { connLength, connPoints, fmtM, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
+import { useStore } from './store'
+import { frontTex, topTex } from './textures'
+import type { Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
+
+const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
+
+function Ground() {
+  return (
+    <mesh
+      rotation-x={-Math.PI / 2}
+      onPointerMove={(e) => groundHover(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
+      onClick={(e) => isClick(e) && groundClick(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
+    >
+      <planeGeometry args={[4000, 4000]} />
+      <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+    </mesh>
+  )
+}
+
+function WallMesh({ w }: { w: Wall }) {
+  const selected = useStore((s) => s.selected === w.id)
+  const glass = useStore((s) => s.show.glass)
+  const tool = useStore((s) => s.tool.t)
+  const L = wallLen(w)
+  const mx = (w.a[0] + w.b[0]) / 2, mz = (w.a[1] + w.b[1]) / 2
+  const ang = -Math.atan2(w.b[1] - w.a[1], w.b[0] - w.a[0])
+  return (
+    <mesh
+      position={[mx, w.height / 2, mz]}
+      rotation-y={ang}
+      castShadow
+      receiveShadow
+      onClick={(e) => {
+        if (tool !== 'select' || !isClick(e)) return
+        e.stopPropagation()
+        useStore.getState().set({ selected: w.id })
+      }}
+    >
+      <boxGeometry args={[L + w.thickness, w.height, w.thickness]} />
+      <meshStandardMaterial color={selected ? '#fdba74' : '#d6d3cd'} transparent={glass} opacity={glass ? 0.25 : 1} depthWrite={!glass} roughness={0.9} />
+      <Edges color={selected ? '#f97316' : '#8a857c'} />
+    </mesh>
+  )
+}
+
+function makeMats(t: DeviceType): THREE.Material[] {
+  const side = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.55, metalness: 0.25 })
+  const ft = frontTex(t), tt = topTex(t)
+  const front = ft ? new THREE.MeshStandardMaterial({ map: ft, roughness: 0.5 }) : side
+  const top = tt ? new THREE.MeshStandardMaterial({ map: tt, roughness: 0.6 }) : side
+  if (t.kind === 'ap') return [side, top, side]
+  if (t.kind === 'ptp') return [side, front, side]
+  return [side, side, top, side, front, side]
+}
+
+function DeviceObj({ d }: { d: Device }) {
+  const project = useStore((s) => s.project)
+  const selected = useStore((s) => s.selected === d.id)
+  const pending = useStore((s) => s.pendingFrom === d.id)
+  const labels = useStore((s) => s.show.labels)
+  const t = typeOf(project, d.typeId)
+  const { pos, rotY } = placement(project, d)
+  const mats = useMemo(() => makeMats(t), [t])
+  const hl = pending ? '#e879f9' : '#f97316'
+
+  const handlers = {
+    onClick: (e: ThreeEvent<MouseEvent>) => {
+      const tool = useStore.getState().tool.t
+      if (!isClick(e) || (tool !== 'select' && tool !== 'connect')) return
+      e.stopPropagation()
+      deviceClick(d.id)
+    },
+    onPointerDown: (e: ThreeEvent<PointerEvent>) => {
+      if (useStore.getState().tool.t !== 'select' || d.rackId || e.button !== 0) return
+      e.stopPropagation()
+      startDrag(d.id)
+    },
+  }
+
+  let body: React.ReactNode
+  if (t.kind === 'rack') {
+    body = (
+      <mesh position-y={t.h / 2} {...handlers}>
+        <boxGeometry args={[t.w, t.h, t.d]} />
+        <meshStandardMaterial color={t.color} transparent opacity={0.28} depthWrite={false} />
+        <Edges color={selected || pending ? hl : '#94a3b8'} />
+      </mesh>
+    )
+  } else if (t.kind === 'ap') {
+    body = (
+      <mesh position-y={t.h / 2} material={mats} {...handlers}>
+        <cylinderGeometry args={[t.w / 2, t.w / 2, t.h, 32]} />
+        {(selected || pending) && <Edges color={hl} />}
+      </mesh>
+    )
+  } else if (t.kind === 'ptp') {
+    body = (
+      <group>
+        <mesh position-y={t.h / 2} rotation-x={Math.PI / 2} material={mats} {...handlers}>
+          <cylinderGeometry args={[t.w / 2, t.w / 2, t.d, 32]} />
+          {(selected || pending) && <Edges color={hl} />}
+        </mesh>
+        <mesh position={[0, t.h / 2 - 0.6, -t.d]}>
+          <cylinderGeometry args={[0.025, 0.025, 1.6, 8]} />
+          <meshStandardMaterial color="#64748b" />
+        </mesh>
+      </group>
+    )
+  } else {
+    body = (
+      <group position-y={t.h / 2} rotation-x={t.kind === 'camera' ? d.tilt ?? 0 : 0}>
+        <mesh material={mats} castShadow {...handlers}>
+          <boxGeometry args={[t.w, t.h, t.d]} />
+          {(selected || pending) && <Edges color={hl} scale={1.04} />}
+        </mesh>
+        {t.kind === 'camera' && (
+          <>
+            <mesh position-z={t.d / 2 + 0.01} rotation-x={Math.PI / 2}>
+              <cylinderGeometry args={[t.w * 0.35, t.w * 0.35, 0.02, 20]} />
+              <meshStandardMaterial color="#0f172a" metalness={0.6} roughness={0.2} />
+            </mesh>
+            <CameraCone d={d} t={t} />
+          </>
+        )}
+        {t.kind === 'router' && !d.rackId &&
+          [-1, 1].map((k) => (
+            <mesh key={k} position={[k * t.w * 0.35, 0.09, -t.d / 2]}>
+              <cylinderGeometry args={[0.006, 0.008, 0.16, 8]} />
+              <meshStandardMaterial color="#111" />
+            </mesh>
+          ))}
+      </group>
+    )
+  }
+
+  return (
+    <group position={pos} rotation-y={rotY}>
+      {body}
+      {labels && !d.rackId && (
+        <Html position={[0, t.h + 0.15, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+          <div className={'lbl' + (selected ? ' sel' : '')}>
+            <b style={{ background: KIND_COLOR[t.kind] }}>{KIND_ABBR[t.kind]}</b>
+            {d.name}
+          </div>
+        </Html>
+      )}
+      {labels && d.rackId && selected && (
+        <Html position={[0, t.h, 0.3]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+          <div className="lbl sel">U{d.u} · {d.name}</div>
+        </Html>
+      )}
+    </group>
+  )
+}
+
+function CameraCone({ d, t }: { d: Device; t: DeviceType }) {
+  const show = useStore((s) => s.show.coverage)
+  const range = d.range ?? t.range ?? 15
+  const fov = ((d.fov ?? t.fov ?? 90) * Math.PI) / 180
+  const r = range * Math.tan(fov / 2)
+  const geo = useMemo(() => {
+    const g = new THREE.ConeGeometry(r, range, 32, 1, true)
+    g.translate(0, -range / 2, 0)
+    g.rotateX(-Math.PI / 2)
+    return g
+  }, [r, range])
+  if (!show) return null
+  return (
+    <mesh geometry={geo} position-z={t.d / 2} raycast={() => null}>
+      <meshBasicMaterial color="#ef4444" transparent opacity={0.13} side={THREE.DoubleSide} depthWrite={false} />
+    </mesh>
+  )
+}
+
+/** Cobertura Wi‑Fi: disco en el piso, esfera tenue y un pulso animado. */
+function ApCoverage({ d }: { d: Device }) {
+  const project = useStore((s) => s.project)
+  const view = useStore((s) => s.view)
+  const rays = useStore((s) => s.show.rays)
+  const selected = useStore((s) => s.selected === d.id)
+  const ring = useRef<THREE.Mesh>(null)
+  const t = typeOf(project, d.typeId)
+  const R = d.coverage ?? t.coverage ?? 15
+  const { pos } = placement(project, d)
+  useFrame(({ clock }) => {
+    if (!ring.current) return
+    const k = (clock.elapsedTime * 0.35) % 1
+    ring.current.scale.setScalar(Math.max(0.01, k * R))
+    ;(ring.current.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - k)
+  })
+  return (
+    <group position={[pos[0], 0, pos[2]]}>
+      {!rays &&
+        [1, 0.7, 0.4].map((k, i) => (
+          <mesh key={k} rotation-x={-Math.PI / 2} position-y={0.01 + i * 0.002} raycast={() => null}>
+            <circleGeometry args={[R * k, 64]} />
+            <meshBasicMaterial color={['#f59e0b', '#84cc16', '#10b981'][i]} transparent opacity={0.07} depthWrite={false} />
+          </mesh>
+        ))}
+      <mesh ref={ring} rotation-x={-Math.PI / 2} position-y={0.02} raycast={() => null}>
+        <ringGeometry args={[0.97, 1, 64]} />
+        <meshBasicMaterial color="#10b981" transparent opacity={0.4} depthWrite={false} />
+      </mesh>
+      {view === '3d' && selected && (
+        <mesh position-y={pos[1]} raycast={() => null}>
+          <sphereGeometry args={[R, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2 + 0.3]} />
+          <meshBasicMaterial color="#10b981" transparent opacity={0.07} side={THREE.DoubleSide} depthWrite={false} />
+        </mesh>
+      )}
+      {rays && <WifiRays origin={[pos[0], pos[2]]} R={R} />}
+    </group>
+  )
+}
+
+const RAY_COLORS = ['#22c55e', '#facc15', '#f97316', '#ef4444'].map((c) => new THREE.Color(c))
+
+/** Rayos Wi‑Fi en 2D: cada muro que cruzan reduce el alcance restante (≈ -45%). */
+function WifiRays({ origin, R }: { origin: Vec2; R: number }) {
+  const walls = useStore((s) => s.project.walls)
+  const geo = useMemo(() => {
+    const pos: number[] = [], col: number[] = []
+    const N = 72
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2
+      const end: Vec2 = [origin[0] + Math.cos(a) * R, origin[1] + Math.sin(a) * R]
+      const hits = walls.map((w) => segHit(origin, end, w.a, w.b)).filter((h): h is number => h !== null && h > 1e-4).map((h) => h * R).sort((x, y) => x - y)
+      let budget = R, cur = 0, n = 0
+      const seg = (from: number, to: number) => {
+        const c = RAY_COLORS[Math.min(n, 3)]
+        pos.push(Math.cos(a) * from, 0.03, Math.sin(a) * from, Math.cos(a) * to, 0.03, Math.sin(a) * to)
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b)
+      }
+      let done = false
+      for (const h of hits) {
+        const len = h - cur
+        if (len >= budget) { seg(cur, cur + budget); done = true; break }
+        seg(cur, h)
+        budget = (budget - len) * 0.55
+        cur = h
+        n++
+        if (n > 3) { done = true; break }
+      }
+      if (!done) seg(cur, cur + budget)
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+    return g
+  }, [walls, origin[0], origin[1], R]) // eslint-disable-line
+  return (
+    <lineSegments geometry={geo} raycast={() => null}>
+      <lineBasicMaterial vertexColors transparent opacity={0.55} />
+    </lineSegments>
+  )
+}
+
+function ConnLine({ c }: { c: Conn }) {
+  const project = useStore((s) => s.project)
+  const selected = useStore((s) => s.selected === c.id)
+  const labels = useStore((s) => s.show.labels)
+  const pts = connPoints(project, c)
+  if (pts.length < 2) return null
+  const spec = CABLES[c.cable]
+  const L = connLength(project, c)
+  const over = L > spec.max
+  const mid = pts[Math.floor(pts.length / 2)]
+  const midPt: Vec3 = pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2, (pts[0][2] + pts[1][2]) / 2] : mid
+  let nlos = 0
+  if (c.cable === 'radio') nlos = wallsCrossed(project, [pts[0][0], pts[0][2]], [pts[1][0], pts[1][2]], pts[0][1], pts[1][1])
+  const select = (e?: { stopPropagation: () => void }) => {
+    e?.stopPropagation()
+    useStore.getState().set({ selected: c.id })
+  }
+  return (
+    <group>
+      <Line
+        points={pts}
+        color={selected ? '#f97316' : spec.color}
+        lineWidth={selected ? 5 : 3}
+        dashed={spec.dashed}
+        dashSize={0.6}
+        gapSize={0.35}
+        onClick={(e) => { if (useStore.getState().tool.t === 'select' && isClick(e)) select(e) }}
+      />
+      {c.cable === 'radio' && <FresnelZone a={pts[0]} b={pts[1]} warn={nlos > 0} />}
+      {labels && (
+        <Html position={midPt} center zIndexRange={[30, 0]}>
+          <div className={'clbl' + (over || nlos ? ' warn' : '') + (selected ? ' sel' : '')} style={{ borderColor: spec.color }} onClick={() => select()}>
+            {spec.name} · {fmtM(L)}{over ? ' ⚠' : ''}{nlos ? ` ⚠ sin línea de vista` : ''}
+          </div>
+        </Html>
+      )}
+    </group>
+  )
+}
+
+function FresnelZone({ a, b, warn }: { a: Vec3; b: Vec3; warn: boolean }) {
+  const D = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+  const r = fresnel(D)
+  const q = useMemo(() => {
+    const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize()
+    return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir)
+  }, [a, b])
+  return (
+    <mesh position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]} quaternion={q} scale={[D / 2, r, r]} raycast={() => null}>
+      <sphereGeometry args={[1, 32, 16]} />
+      <meshBasicMaterial color={warn ? '#ef4444' : '#e879f9'} transparent opacity={0.1} depthWrite={false} />
+    </mesh>
+  )
+}
+
+function DrawPreview() {
+  const start = useStore((s) => s.wallStart)
+  const hover = useStore((s) => s.hover)
+  const tool = useStore((s) => s.tool.t)
+  const pendingFrom = useStore((s) => s.pendingFrom)
+  const project = useStore((s) => s.project)
+  if (!hover) return null
+  const cursor = (
+    <mesh position={[hover[0], 0.02, hover[1]]} rotation-x={-Math.PI / 2} raycast={() => null}>
+      <ringGeometry args={[0.12, 0.2, 24]} />
+      <meshBasicMaterial color="#f97316" />
+    </mesh>
+  )
+  if (tool === 'wall' && start) {
+    const L = Math.hypot(hover[0] - start[0], hover[1] - start[1])
+    return (
+      <>
+        {cursor}
+        <Line points={[[start[0], 0.05, start[1]], [hover[0], 0.05, hover[1]]]} color="#f97316" lineWidth={3} dashed dashSize={0.3} gapSize={0.2} />
+        <Html position={[(start[0] + hover[0]) / 2, 0.1, (start[1] + hover[1]) / 2]} center style={{ pointerEvents: 'none' }}>
+          <div className="clbl">{L.toFixed(2)} m</div>
+        </Html>
+      </>
+    )
+  }
+  if (tool === 'connect' && pendingFrom) {
+    const d = project.devices.find((x) => x.id === pendingFrom)
+    if (d) {
+      const { pos } = placement(project, d)
+      return <Line points={[pos, [hover[0], pos[1], hover[1]]]} color="#e879f9" lineWidth={2} dashed dashSize={0.3} gapSize={0.2} />
+    }
+  }
+  return tool === 'wall' || tool === 'place' ? cursor : null
+}
+
+function Cameras() {
+  const view = useStore((s) => s.view)
+  const dragging = useStore((s) => s.dragging)
+  return view === '2d' ? (
+    <>
+      <OrthographicCamera makeDefault position={[12, 100, 0.001]} zoom={18} near={0.1} far={1000} />
+      <OrbitControls key="2d" makeDefault target={[12, 0, 0]} enableRotate={false} enabled={!dragging} screenSpacePanning
+        mouseButtons={{ LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
+    </>
+  ) : (
+    <>
+      <PerspectiveCamera makeDefault position={[12, 18, 24]} fov={50} near={0.05} far={2000} />
+      <OrbitControls key="3d" makeDefault target={[2, 0, 0]} enabled={!dragging} maxPolarAngle={Math.PI / 2 - 0.02} />
+    </>
+  )
+}
+
+function Contents() {
+  const project = useStore((s) => s.project)
+  const show = useStore((s) => s.show)
+  return (
+    <>
+      {project.walls.map((w) => <WallMesh key={w.id} w={w} />)}
+      {project.devices.map((d) => <DeviceObj key={d.id} d={d} />)}
+      {show.cables && project.conns.map((c) => <ConnLine key={c.id} c={c} />)}
+      {show.coverage && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'ap').map((d) => <ApCoverage key={d.id} d={d} />)}
+    </>
+  )
+}
+
+export default function Scene() {
+  useEffect(() => {
+    const up = () => useStore.getState().dragging && useStore.getState().set({ dragging: null })
+    window.addEventListener('pointerup', up)
+    return () => window.removeEventListener('pointerup', up)
+  }, [])
+  return (
+    <Canvas shadows dpr={[1, 2]} onPointerLeave={() => useStore.getState().set({ hover: null })}>
+      <color attach="background" args={['#0e1116']} />
+      <hemisphereLight args={['#ffffff', '#3b4252', 1.1]} />
+      <directionalLight position={[20, 40, 15]} intensity={1.4} castShadow shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-50} shadow-camera-right={50} shadow-camera-top={50} shadow-camera-bottom={-50} />
+      <Cameras />
+      <Grid args={[400, 400]} cellSize={1} sectionSize={5} infiniteGrid fadeDistance={220} cellColor="#263040" sectionColor="#3c4a60" position-y={0.001} />
+      <mesh rotation-x={-Math.PI / 2} receiveShadow position-y={-0.01} raycast={() => null}>
+        <planeGeometry args={[4000, 4000]} />
+        <shadowMaterial opacity={0.35} />
+      </mesh>
+      <Ground />
+      <Contents />
+      <DrawPreview />
+    </Canvas>
+  )
+}
