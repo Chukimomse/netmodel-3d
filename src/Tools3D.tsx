@@ -1,8 +1,8 @@
 import { Line } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { startDragEnd, startRotate } from './actions'
+import { dragTo, grab, startDragEnd, startRotate } from './actions'
 import { placement, segHit, typeOf, viewScale } from './geometry'
 import { useStore } from './store'
 import type { Device, DeviceType, Vec2, Vec3 } from './types'
@@ -46,7 +46,7 @@ export function AdaptiveGrid({ visible }: { visible: boolean }) {
     mat.uniforms.cell.value = STEPS.find((s) => s * ppm >= 14) ?? 250
   })
   return (
-    <mesh rotation-x={-Math.PI / 2} position-y={0.002} material={mat} visible={visible} raycast={() => null} renderOrder={-1}>
+    <mesh rotation-x={-Math.PI / 2} position-y={0.01} material={mat} visible={visible} raycast={() => null} renderOrder={-1}>
       <planeGeometry args={[6000, 6000]} />
     </mesh>
   )
@@ -112,7 +112,7 @@ export function WallHandles() {
   return (
     <>
       {(['a', 'b'] as const).map((k, i) => (
-        <mesh key={k} ref={(m) => { refs.current[i] = m }} position={[w[k][0], w.height + 0.05, w[k][1]]} renderOrder={10}
+        <mesh key={k} ref={(m) => { refs.current[i] = m }} position={[w[k][0], (w.base ?? 0) + w.height + 0.05, w[k][1]]} renderOrder={10}
           onPointerDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); startDragEnd(w.id, k) }}>
           <sphereGeometry args={[1, 20, 12]} />
           <meshBasicMaterial color="#f97316" depthTest={false} />
@@ -154,7 +154,7 @@ export function CameraView({ d, t }: { d: Device; t: DeviceType }) {
         if (hit !== null && hit * farD > 0.05) lim = Math.min(lim, hit * farD)
       }
       const n = Math.min(nearD, lim), f = lim, r = Math.max(n, Math.min(recog, lim))
-      const P = (dist: number): Vec3 => [o[0] + dx * dist, 0.035, o[1] + dz * dist]
+      const P = (dist: number): Vec3 => [o[0] + dx * dist, 0.05, o[1] + dz * dist]
       const cur: [Vec3, Vec3, Vec3] = [P(n), P(r), P(f)]
       if (prev) {
         rec.push(...prev[0], ...prev[1], ...cur[0], ...cur[0], ...prev[1], ...cur[1])
@@ -200,7 +200,7 @@ export function FocusController() {
         toP = new THREE.Vector3(toT.x, camera.position.y, toT.z + 0.001)
         toZ = Math.min(400, Math.max(2, Math.min(size.width, size.height) / (focus.radius * 2.4)))
       } else {
-        const dir = camera.position.clone().sub(ctl.target).normalize()
+        const dir = focus.dir ? new THREE.Vector3(...focus.dir).normalize() : camera.position.clone().sub(ctl.target).normalize()
         toP = toT.clone().add(dir.multiplyScalar(Math.min(600, Math.max(2.5, focus.radius * 2.6))))
       }
       anim.current = { n: focus.n, t0: clock.elapsedTime, fromT: ctl.target.clone(), toT, fromP: camera.position.clone(), toP, fromZ: (camera as THREE.OrthographicCamera).zoom ?? 1, toZ }
@@ -220,4 +220,109 @@ export function FocusController() {
     if (k >= 1) a.t0 = -1
   })
   return null
+}
+
+/* ---------------- Arrastre con plano a la altura del agarre ---------------- */
+
+export function DragController() {
+  const dragging = useStore((s) => s.dragging)
+  const { camera, gl } = useThree()
+  useEffect(() => {
+    if (!dragging) return
+    const ray = new THREE.Raycaster()
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.planeY)
+    const hit = new THREE.Vector3()
+    const move = (e: PointerEvent) => {
+      const r = gl.domElement.getBoundingClientRect()
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      ray.setFromCamera(ndc, camera)
+      if (ray.ray.intersectPlane(plane, hit)) dragTo(hit.x, hit.z)
+    }
+    window.addEventListener('pointermove', move)
+    return () => window.removeEventListener('pointermove', move)
+  }, [dragging, camera, gl])
+  return null
+}
+
+/* ---------------- Navegación: pivote visible y controles en pantalla ---------------- */
+
+type Ctl = { target: THREE.Vector3; update: () => void; addEventListener: (n: string, f: () => void) => void; removeEventListener: (n: string, f: () => void) => void }
+
+/** API que usan los botones de navegación (fuera del Canvas). */
+export const navApi = {
+  pan: (_dx: number, _dz: number) => {},
+  orbit: (_a: number) => {},
+  zoom: (_k: number) => {},
+  goTo: (_x: number, _z: number) => {},
+}
+
+export function NavBridge() {
+  const { camera, controls, gl } = useThree()
+  const ring = useRef<THREE.Group>(null)
+  const last = useRef(-10)
+  const ctl = controls as unknown as Ctl | null
+  useEffect(() => {
+    if (!ctl) return
+    const ping = () => { last.current = performance.now() / 1000 }
+    ctl.addEventListener('change', ping)
+    const el = gl.domElement
+    el.addEventListener('wheel', ping, { passive: true })
+    const ortho = (camera as THREE.OrthographicCamera).isOrthographicCamera
+    const dist = () => camera.position.distanceTo(ctl.target)
+    const fwd = () => {
+      const v = new THREE.Vector3().subVectors(ctl.target, camera.position)
+      v.y = 0
+      if (v.lengthSq() < 1e-6) v.set(0, 0, -1)
+      return v.normalize()
+    }
+    navApi.pan = (dx, dz) => {
+      const step = ortho ? 120 / (camera as THREE.OrthographicCamera).zoom : dist() * 0.18
+      const f = ortho ? new THREE.Vector3(0, 0, -1) : fwd()
+      const r = new THREE.Vector3(-f.z, 0, f.x)
+      const m = r.multiplyScalar(dx * step).add(f.multiplyScalar(dz * step))
+      camera.position.add(m); ctl.target.add(m); ctl.update(); ping()
+    }
+    navApi.orbit = (a) => {
+      if (ortho) return
+      const off = new THREE.Vector3().subVectors(camera.position, ctl.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), a)
+      camera.position.copy(ctl.target).add(off); ctl.update(); ping()
+    }
+    navApi.zoom = (k) => {
+      if (ortho) {
+        const oc = camera as THREE.OrthographicCamera
+        oc.zoom = Math.min(600, Math.max(1, oc.zoom / k)); oc.updateProjectionMatrix()
+      } else {
+        const off = new THREE.Vector3().subVectors(camera.position, ctl.target).multiplyScalar(k)
+        if (off.length() > 0.6) camera.position.copy(ctl.target).add(off)
+      }
+      ctl.update(); ping()
+    }
+    navApi.goTo = (x, z) => {
+      const m = new THREE.Vector3(x - ctl.target.x, 0, z - ctl.target.z)
+      camera.position.add(m); ctl.target.add(m); ctl.update(); ping()
+    }
+    return () => { ctl.removeEventListener('change', ping); el.removeEventListener('wheel', ping) }
+  }, [ctl, camera, gl])
+  useFrame(() => {
+    if (!ring.current || !ctl) return
+    const age = performance.now() / 1000 - last.current
+    ring.current.visible = age < 1.2
+    ring.current.position.copy(ctl.target)
+    const s = (camera as THREE.OrthographicCamera).isOrthographicCamera ? 22 / (camera as THREE.OrthographicCamera).zoom : camera.position.distanceTo(ctl.target) * 0.035
+    ring.current.scale.setScalar(s)
+    const mat = (ring.current.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial
+    mat.opacity = Math.max(0, Math.min(0.9, (1.2 - age) * 2))
+  })
+  return (
+    <group ref={ring} visible={false}>
+      <mesh rotation-x={-Math.PI / 2} raycast={() => null} renderOrder={20}>
+        <ringGeometry args={[0.8, 1, 48]} />
+        <meshBasicMaterial color="#38bdf8" transparent depthTest={false} />
+      </mesh>
+      <mesh raycast={() => null} renderOrder={20}>
+        <sphereGeometry args={[0.12, 12, 8]} />
+        <meshBasicMaterial color="#38bdf8" depthTest={false} />
+      </mesh>
+    </group>
+  )
 }

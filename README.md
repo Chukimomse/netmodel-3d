@@ -16,12 +16,15 @@ npm run build    # genera dist/index.html (un solo archivo autocontenido)
 ## Funciones
 - Muros en planta 2D que se levantan en 3D, con material (atenuación Wi‑Fi en dB)
 - Muros con imán estilo draw.io: paso configurable, extremos, bordes de muro, guías de alineación y 0/45/90°; extremos editables arrastrando
-- Catálogo genérico (rack, gabinete, switch, router, AP, cámara, antena PtP) con encaje físico: a la pared y dentro del rack
+- Catálogo por categorías desplegables con variantes (racks por U, switches 8/16/24/48, routers, bandejas 1/2/3U, UPS, cámaras bullet/domo, NVR, oficina) y encaje físico: a la pared y dentro del rack
 - Rotación con manija en la escena (15°, Shift libre) o tecla R
 - Zona de visión de cámaras sobre el piso (zona ciega, reconocimiento, detección) cortada por muros
 - Conexiones puerto a puerto (RJ45 y SFP) con asignación automática o manual, ruta del cable desde el puerto por el organizador del rack y la bandeja, recomendaciones de cable y avisos (90 m en cobre, línea de vista)
 - Rack con rieles de 19", bandejas y montaje sobre bandeja o atornillado; puertos ocupados visibles en el frente
-- Botón Centrar (F), buscador de equipos y doble clic para enfocar
+- Navegación: zoom hacia el cursor, círculo de pivote, controles en pantalla y flechas del teclado, doble clic en el piso para ir ahí, Centrar (F), buscador de equipos
+- Racks con puerta que se abre al hacer doble clic; clic directo en un puerto del frente para cablear
+- Arrastre exacto desde el punto agarrado; los muros detienen el equipo y se cruzan en el segundo intento
+- Dibujo de pisos (losas poligonales) y muros por nivel (planta baja, piso 2, piso 3)
 - Escritorio con PC, piso y techo opcionales
 - Mapa de calor Wi‑Fi (modelo log‑distancia + pérdida por muro), pulso animado y rayos
 - Plano de fondo a escala (subir imagen). El selector de mapa satelital (`src/MapPicker.tsx`) está desactivado por ahora

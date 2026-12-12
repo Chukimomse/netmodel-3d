@@ -58,7 +58,12 @@ function drawPorts(c: CanvasRenderingContext2D, W: number, H: number, t: DeviceT
       c.fillRect(x + w * 0.25, y + h * 0.15, w * 0.5, h * 0.1)
     }
   }
-  if (t.kind === 'switch' || t.kind === 'router') {
+  if (t.kind === 'ups') {
+    c.fillStyle = '#0c4a6e'; c.fillRect(W * 0.62, H * 0.2, W * 0.16, H * 0.6)
+    c.fillStyle = '#7dd3fc'; c.font = `bold ${Math.round(H * 0.3)}px monospace`; c.fillText('230V 100%', W * 0.625, H * 0.5)
+    c.fillStyle = '#22c55e'; c.beginPath(); c.arc(W * 0.82, H * 0.5, H * 0.1, 0, Math.PI * 2); c.fill()
+  }
+  if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'nvr') {
     for (let i = 0; i < 3; i++) {
       c.fillStyle = i ? '#22c55e' : '#38bdf8'
       c.beginPath(); c.arc(W * 0.24 + i * W * 0.014, H * 0.5, H * 0.06, 0, Math.PI * 2); c.fill()
@@ -69,7 +74,7 @@ function drawPorts(c: CanvasRenderingContext2D, W: number, H: number, t: DeviceT
 /** Textura de la cara frontal (+Z). */
 export function frontTex(t: DeviceType, used: Map<number, string> = new Map()): THREE.Texture | null {
   if (t.image) return imageTex(t.image)
-  if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch') {
+  if (t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups') {
     const W = 1024, H = Math.max(96, Math.min(1024, Math.round((W * t.h) / t.w)))
     const sig = [...used].map(([k, v]) => k + v).join(',')
     return canvasTex(`f:${t.id}:${t.color}:${sig}`, W, H, (c) => drawPorts(c, W, H, t, used))

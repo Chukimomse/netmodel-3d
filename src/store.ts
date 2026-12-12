@@ -41,7 +41,12 @@ interface State {
   manualPorts: boolean
   portPick: string | null
   pendingPort: number | undefined
-  focus: { target: [number, number, number]; radius: number; n: number } | null
+  focus: { target: [number, number, number]; radius: number; n: number; dir?: [number, number, number] } | null
+  openRack: string | null
+  wallBlock: boolean
+  drawKind: 'muro' | 'piso'
+  level: number
+  floorPts: Vec2[]
   set: (p: Partial<State>) => void
   commit: (fn: (p: Project) => Project, record?: boolean) => void
   undo: () => void
@@ -72,6 +77,11 @@ export const useStore = create<State>((set) => ({
   portPick: null,
   pendingPort: undefined,
   focus: null,
+  openRack: null,
+  wallBlock: false,
+  drawKind: 'muro',
+  level: 0,
+  floorPts: [],
   set: (p) => set(p),
   commit: (fn, record = true) =>
     set((s) => ({

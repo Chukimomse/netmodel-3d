@@ -119,3 +119,14 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .recbox button{justify-self:start}
 .devlist{margin-top:12px}.devlist input{margin-bottom:6px}
 .dl{display:grid;gap:3px;max-height:260px;overflow:auto}
+.cat{display:grid;gap:3px}
+.cathd{display:flex;gap:8px;align-items:center;text-align:left;padding:6px 8px}
+.cathd b{font-size:10px;color:#fff;border-radius:4px;padding:2px 4px;min-width:30px;text-align:center}
+.cathd span{flex:1}.cathd em{font-style:normal;color:var(--mut);font-size:12px}.cathd i{font-style:normal;color:var(--mut)}
+.cathd.on{border-color:var(--acc)}
+.item.sub{margin-left:14px;padding:5px 10px;font-size:13px}
+.tag.side{transform:translate(0,-50%)}
+.toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#2a1a0e;border:1px solid var(--acc);color:#fed7aa;border-radius:8px;padding:6px 12px;font-size:13px;pointer-events:none;z-index:8}
+.navpad{position:absolute;right:10px;bottom:44px;display:grid;grid-template-columns:repeat(3,36px);gap:4px;z-index:6;background:rgba(14,17,22,.75);padding:6px;border-radius:10px;border:1px solid var(--line)}
+.navpad button{min-height:36px;padding:0;font-size:15px}
+.mk .nm{pointer-events:none}

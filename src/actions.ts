@@ -1,4 +1,4 @@
-import { connLength, freeU, placement, rackAt, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
+import { connLength, freeU, placement, rackAt, segHit, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
 import { autoPort, portsOf } from './ports'
 import { useStore } from './store'
 import type { Conn, Device, Project, Vec2 } from './types'
@@ -25,11 +25,7 @@ export function groundHover(x: number, z: number, shift: boolean) {
   const s = S()
   const pr = s.project
   if (s.dragging) {
-    const d = pr.devices.find((v) => v.id === s.dragging)
-    if (d) {
-      const patch = settle(pr, d, x, z)
-      s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, ...patch } : v)) }), false)
-    }
+    // el arrastre de equipos lo maneja dragTo (plano a la altura del agarre)
   } else if (s.rotating) {
     const d = pr.devices.find((v) => v.id === s.rotating)
     if (d) {
@@ -61,12 +57,18 @@ export function groundHover(x: number, z: number, shift: boolean) {
 export function groundClick(x: number, z: number, shift: boolean) {
   const s = S()
   const { tool, project } = s
-  if (tool.t === 'wall') {
+  if (tool.t === 'wall' && s.drawKind === 'piso') {
+    const pts = s.floorPts
+    const p = snapWall(project, x, z, pts[pts.length - 1] ?? null, s.snapStep, shift).p
+    if (pts.length >= 3 && sameP(p, pts[0])) return finishFloor()
+    if (pts.length && sameP(p, pts[pts.length - 1])) return
+    s.set({ floorPts: [...pts, p], wallStart: p })
+  } else if (tool.t === 'wall') {
     const p = snapWall(project, x, z, s.wallStart, s.snapStep, shift).p
     if (s.wallStart) {
       if (sameP(p, s.wallStart)) return
       const a = s.wallStart
-      s.commit((pr) => ({ ...pr, walls: [...pr.walls, { id: uid(), a, b: p, height: s.wallHeight, thickness: 0.15 }] }))
+      s.commit((pr) => ({ ...pr, walls: [...pr.walls, { id: uid(), a, b: p, height: s.wallHeight, thickness: 0.15, base: s.level || undefined }] }))
       // si cerramos sobre un extremo existente, terminamos la cadena
       const closes = project.walls.some((w) => sameP(w.a, p) || sameP(w.b, p))
       s.set({ wallStart: closes ? null : p })
@@ -78,8 +80,16 @@ export function groundClick(x: number, z: number, shift: boolean) {
   } else if (tool.t === 'connect') {
     s.set({ pendingFrom: null, pendingPort: undefined, portPick: null })
   } else {
-    s.set({ selected: null })
+    s.set({ selected: null, openRack: null })
   }
+}
+
+/** Cierra el polígono del piso en curso y crea la losa. */
+export function finishFloor() {
+  const s = S()
+  const pts = s.floorPts
+  if (pts.length >= 3) s.commit((p) => ({ ...p, floors: [...(p.floors ?? []), { id: uid(), pts, y: s.level, thickness: 0.15 }] }))
+  s.set({ floorPts: [], wallStart: null })
 }
 
 export function placeDevice(typeId: string, x: number, z: number) {
@@ -91,7 +101,7 @@ export function placeDevice(typeId: string, x: number, z: number) {
   if (t.kind === 'ap') dev.coverage = t.coverage
   if (t.kind === 'camera') { dev.fov = t.fov; dev.range = t.range; dev.tilt = 0.35 }
   dev = { ...dev, ...settle(pr, dev, x, z) }
-  if (!dev.rackId) dev.pos = [dev.pos[0], t.mountY, dev.pos[2]]
+  if (!dev.rackId) dev.pos = [dev.pos[0], t.mountY + s.level, dev.pos[2]]
   s.commit((p) => ({ ...p, devices: [...p.devices, dev] }))
   s.set({ selected: dev.id })
 }
@@ -156,10 +166,48 @@ export function ensurePorts(p: Project): Project {
   return cur
 }
 
-export function startDrag(id: string) {
+/* ---------- Arrastre de equipos ---------- */
+
+/** Datos del agarre: altura del plano de arrastre y desplazamiento entre el clic y el centro del equipo. */
+export const grab = { planeY: 0, ox: 0, oz: 0, pass: null as string | null, blocked: null as { dev: string; wall: string } | null }
+
+export function startDrag(id: string, point?: { x: number; y: number; z: number }) {
   const s = S()
+  const d = s.project.devices.find((v) => v.id === id)
+  if (!d) return
+  const { pos } = placement(s.project, d)
+  grab.planeY = point ? point.y : pos[1]
+  grab.ox = point ? pos[0] - point.x : 0
+  grab.oz = point ? pos[2] - point.z : 0
+  // segundo intento contra el mismo muro: esta vez se deja cruzar
+  grab.pass = grab.blocked && grab.blocked.dev === id ? grab.blocked.wall : null
+  grab.blocked = null
   s.commit((p) => p)
-  s.set({ dragging: id, selected: id })
+  s.set({ dragging: id, selected: id, wallBlock: false })
+}
+
+/** Mueve el equipo arrastrado al punto (x, z) del plano de agarre, con resistencia de muros. */
+export function dragTo(px: number, pz: number) {
+  const s = S()
+  const pr = s.project
+  const d = pr.devices.find((v) => v.id === s.dragging)
+  if (!d) return
+  const x = px + grab.ox, z = pz + grab.oz
+  const { pos } = placement(pr, d)
+  const t = typeOf(pr, d.typeId)
+  const leavingRack = !!d.rackId
+  if (!leavingRack && !(t.rackable && rackAt(pr, x, z, d.id))) {
+    for (const w of pr.walls) {
+      if (w.id === grab.pass) continue
+      if (segHit([pos[0], pos[2]], [x, z], w.a, w.b) !== null) {
+        if (!grab.blocked) s.set({ wallBlock: true })
+        grab.blocked = { dev: d.id, wall: w.id }
+        return
+      }
+    }
+  }
+  const patch = settle(pr, d, x, z)
+  s.commit((p) => ({ ...p, devices: p.devices.map((v) => (v.id === d.id ? { ...v, ...patch } : v)) }), false)
 }
 
 export function startRotate(id: string) {
@@ -201,6 +249,7 @@ export function removeSelected() {
       devices,
       conns: p.conns.filter((c) => c.id !== id && c.from !== id && c.to !== id),
       buildings: (p.buildings ?? []).filter((b) => b.id !== id),
+      floors: (p.floors ?? []).filter((f) => f.id !== id),
     }
   })
   s.set({ selected: null })
@@ -230,6 +279,9 @@ export function focusDevice(id: string) {
   if (!d) return
   const t = typeOf(p, d.typeId)
   const { pos } = placement(p, d)
-  const r = Math.max(1.5, Math.max(t.w, t.h, t.d) * 1.5)
-  s.set({ selected: id, focus: { target: [pos[0], pos[1] + t.h / 2, pos[2]], radius: r, n: (s.focus?.n ?? 0) + 1 } })
+  const r = Math.max(1.2, Math.max(t.w, t.h, t.d) * 1.3)
+  const rack = t.kind === 'rack' ? d : d.rackId ? p.devices.find((v) => v.id === d.rackId) : undefined
+  // racks: vista de frente y se abre la puerta
+  const dir: [number, number, number] | undefined = rack ? [Math.sin(rack.rotY), 0.35, Math.cos(rack.rotY)] : undefined
+  s.set({ selected: id, openRack: rack?.id ?? null, focus: { target: [pos[0], pos[1] + t.h / 2, pos[2]], radius: rack && t.kind !== 'rack' ? 0.9 : r, n: (s.focus?.n ?? 0) + 1, dir } })
 }

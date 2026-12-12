@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { centerAll, ensurePorts, focusDevice, patchDevice, removeSelected, reorderPorts, rotateSelected } from './actions'
 import { autoPort, portsOf, recommend, usedPorts } from './ports'
-import { CABLES, KIND_ABBR, KIND_COLOR, KIND_LABEL } from './catalog'
+import { CABLES, CATEGORIES, KIND_ABBR, KIND_COLOR, KIND_LABEL } from './catalog'
 import { allTypes, anchor, connLength, deg, deviceById, fmtM, placement, rad, typeOf, wallLen, wallsCrossed } from './geometry'
 import { sampleProject } from './sample'
 import { useStore } from './store'
-import type { Building, CableKind, Device, Project, Route, Wall } from './types'
+import type { Building, CableKind, Device, Project, Route, Tool, Wall } from './types'
 import { DEFAULT_LOSS, WALL_MATERIALS } from './wifi'
 import { buildingToWalls } from './MapPicker'
 
@@ -70,6 +70,8 @@ export function LeftPanel() {
   const project = useStore((s) => s.project)
   const snapStep = useStore((s) => s.snapStep)
   const manualPorts = useStore((s) => s.manualPorts)
+  const drawKind = useStore((s) => s.drawKind)
+  const level = useStore((s) => s.level)
   const wallHeight = useStore((s) => s.wallHeight)
   const set = useStore.getState().set
   const tb = (t: 'select' | 'wall' | 'connect', l: string, k: string) => (
@@ -82,11 +84,23 @@ export function LeftPanel() {
       <h3>Herramientas</h3>
       <div className="tools">
         {tb('select', 'Seleccionar / mover', 'V')}
-        {tb('wall', 'Dibujar muro', 'W')}
+        {tb('wall', 'Dibujar (muro / piso)', 'W')}
         {tb('connect', 'Conectar equipos', 'C')}
       </div>
+      <label className="fld lvl"><span>Nivel de trabajo</span>
+        <select value={level} onChange={(e) => set({ level: +e.target.value })}>
+          {[0, 3, 6, 9].map((v, i) => <option key={v} value={v}>{i === 0 ? 'Planta baja (0 m)' : `Piso ${i + 1} (+${v} m)`}</option>)}
+        </select>
+      </label>
       {tool.t === 'wall' && (
         <div className="sub">
+          <label className="fld"><span>¿Qué quieres dibujar?</span>
+            <select value={drawKind} onChange={(e) => set({ drawKind: e.target.value as 'muro' | 'piso', wallStart: null, floorPts: [] })}>
+              <option value="muro">Muro</option>
+              <option value="piso">Piso (losa)</option>
+            </select>
+          </label>
+          {drawKind === 'piso' && <p className="hint">Haz clic en cada esquina del piso. Ciérralo haciendo clic en el primer punto o con Enter.</p>}
           <div className="row2">
             <label className="fld"><span>Imán / paso</span>
               <select value={snapStep} onChange={(e) => set({ snapStep: +e.target.value })}>
@@ -117,17 +131,44 @@ export function LeftPanel() {
         </div>
       )}
       <h3>Equipos</h3>
-      <div className="lib">
-        {allTypes(project).filter((t) => !t.hidden).map((t) => (
-          <button key={t.id} className={'item' + (tool.t === 'place' && tool.typeId === t.id ? ' on' : '')}
-            onClick={() => set({ tool: { t: 'place', typeId: t.id }, wallStart: null, pendingFrom: null })} title={`${t.w * 100}×${t.h * 100}×${t.d * 100} cm`}>
-            {t.image ? <img src={t.image} alt="" /> : <b style={{ background: KIND_COLOR[t.kind] }}>{KIND_ABBR[t.kind]}</b>}
-            <span>{t.name}</span>
-          </button>
-        ))}
-      </div>
+      <Library tool={tool} project={project} />
       <DeviceList p={project} />
     </aside>
+  )
+}
+
+function Library({ tool, project }: { tool: Tool; project: Project }) {
+  const [open, setOpen] = useState<string | null>(() => { try { return localStorage.getItem('netmodel.libcat') } catch { return null } })
+  const types = allTypes(project).filter((t) => !t.hidden)
+  const cats: string[] = [...CATEGORIES, ...(types.some((t) => !t.cat) ? ['Otros'] : [])]
+  const toggle = (c: string) => {
+    const v = open === c ? null : c
+    setOpen(v)
+    try { v ? localStorage.setItem('netmodel.libcat', v) : localStorage.removeItem('netmodel.libcat') } catch { /* sin almacenamiento */ }
+  }
+  return (
+    <div className="lib">
+      {cats.map((c) => {
+        const list = types.filter((t) => (t.cat ?? 'Otros') === c)
+        if (!list.length) return null
+        const active = tool.t === 'place' && list.some((t) => t.id === tool.typeId)
+        return (
+          <div key={c} className={'cat' + (open === c ? ' open' : '')}>
+            <button className={'cathd' + (active ? ' on' : '')} onClick={() => toggle(c)} aria-expanded={open === c}>
+              <b style={{ background: KIND_COLOR[list[0].kind] }}>{KIND_ABBR[list[0].kind]}</b>
+              <span>{c}</span><em>{list.length}</em><i>{open === c ? '▾' : '▸'}</i>
+            </button>
+            {open === c && list.map((t) => (
+              <button key={t.id} className={'item sub' + (tool.t === 'place' && tool.typeId === t.id ? ' on' : '')}
+                onClick={() => useStore.getState().set({ tool: { t: 'place', typeId: t.id }, wallStart: null, pendingFrom: null })}
+                title={`${Math.round(t.w * 100)}×${Math.round(t.h * 100)}×${Math.round(t.d * 100)} cm`}>
+                <span>{t.name}</span>
+              </button>
+            ))}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -162,10 +203,11 @@ export function RightPanel() {
   const wall = project.walls.find((w) => w.id === selected)
   const conn = project.conns.find((c) => c.id === selected)
   const bld = (project.buildings ?? []).find((b) => b.id === selected)
+  const flr = (project.floors ?? []).find((f) => f.id === selected)
   return (
     <aside className="right">
       <h3>Propiedades</h3>
-      {dev ? <DeviceProps d={dev} p={project} /> : wall ? <WallProps w={wall} /> : conn ? <ConnProps id={conn.id} p={project} /> : bld ? <BuildingProps b={bld} /> : (
+      {dev ? <DeviceProps d={dev} p={project} /> : wall ? <WallProps w={wall} /> : conn ? <ConnProps id={conn.id} p={project} /> : bld ? <BuildingProps b={bld} /> : flr ? <FloorProps id={flr.id} p={project} /> : (
         <div className="empty">
           <p>Selecciona un muro, equipo o cable para editarlo.</p>
           <NumField label="Altura de bandeja" unit="m" value={project.trayHeight} onChange={(v) => useStore.getState().commit((p) => ({ ...p, trayHeight: v }))} />
@@ -262,7 +304,8 @@ function WallProps({ w }: { w: Wall }) {
   return (
     <div className="props">
       <p className="meta">Muro · largo {wallLen(w).toFixed(2)} m</p>
-      <div className="row2">
+      <div className="row3">
+        <NumField label="Base" unit="m" value={w.base ?? 0} onChange={(base) => up({ base: base || undefined })} />
         <NumField label="Altura" unit="m" value={w.height} onChange={(height) => up({ height })} />
         <NumField label="Grosor" unit="m" step={0.01} value={w.thickness} onChange={(thickness) => up({ thickness })} />
       </div>
@@ -343,6 +386,24 @@ function ConnProps({ id, p }: { id: string; p: Project }) {
       {L > spec.max && <p className="warnbox">Supera el máximo recomendado de {fmtM(spec.max)} para {spec.name}. Usa fibra o agrega un switch intermedio.</p>}
       {nlos > 0 && <p className="warnbox">El enlace cruza {nlos} muro(s): no hay línea de vista. Sube las antenas o cambia su ubicación.</p>}
       <button className="danger" onClick={removeSelected}>Eliminar conexión</button>
+    </div>
+  )
+}
+
+function FloorProps({ id, p }: { id: string; p: Project }) {
+  const f = (p.floors ?? []).find((x) => x.id === id)!
+  const s = useStore.getState()
+  const up = (patch: Partial<typeof f>) => s.commit((pr) => ({ ...pr, floors: (pr.floors ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) }))
+  let area = 0
+  for (let i = 0; i < f.pts.length; i++) { const a = f.pts[i], b = f.pts[(i + 1) % f.pts.length]; area += a[0] * b[1] - b[0] * a[1] }
+  return (
+    <div className="props">
+      <p className="meta">Piso · {f.pts.length} esquinas · {Math.abs(area / 2).toFixed(1)} m²</p>
+      <div className="row2">
+        <NumField label="Altura (nivel)" unit="m" value={f.y} onChange={(y) => up({ y })} />
+        <NumField label="Espesor" unit="m" step={0.05} value={f.thickness} onChange={(thickness) => up({ thickness: Math.max(0.02, thickness) })} />
+      </div>
+      <button className="danger" onClick={removeSelected}>Eliminar piso</button>
     </div>
   )
 }

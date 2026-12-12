@@ -10,7 +10,10 @@ export function portsOf(t: DeviceType): Port[] {
     case 'ap': return [{ name: 'ETH0 (PoE)', kind: 'rj45' }]
     case 'camera': return [{ name: 'ETH (PoE)', kind: 'rj45' }]
     case 'ptp': return [{ name: 'ETH (PoE)', kind: 'rj45' }]
-    case 'desk': return [{ name: 'PC · ETH', kind: 'rj45' }]
+    case 'desk': return t.shape === 'plain' ? [] : [{ name: 'PC · ETH', kind: 'rj45' }]
+    case 'ups': return [{ name: 'Gestión', kind: 'rj45' }]
+    case 'monitor': return []
+    case 'nvr': return [{ name: 'LAN', kind: 'rj45' }, ...Array.from({ length: (t.ports ?? 9) - 1 }, (_, i) => ({ name: `CH${i + 1}`, kind: 'rj45' as const }))]
     case 'rack': case 'shelf': return []
     case 'router': {
       const n = t.ports ?? 5
@@ -25,7 +28,7 @@ export function portsOf(t: DeviceType): Port[] {
   }
 }
 
-export const hasPanel = (t: DeviceType) => t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'custom'
+export const hasPanel = (t: DeviceType) => t.kind === 'switch' || t.kind === 'router' || t.kind === 'patch' || t.kind === 'nvr' || t.kind === 'ups' || t.kind === 'custom'
 
 /**
  * Posición de cada puerto en la cara frontal, en fracción del ancho (u) y del alto (v, desde arriba).
@@ -38,7 +41,7 @@ export function portLayout(t: DeviceType) {
   const rows = nr > 12 ? 2 : 1
   const rc = Math.ceil(nr / rows), sc = Math.ceil(ns / rows)
   const cols = rc + sc + (ns ? 0.6 : 0)
-  const x0 = 0.3, area = 0.67
+  const x0 = t.kind === 'ups' ? 0.88 : 0.3, area = t.kind === 'ups' ? 0.08 : 0.67
   const cw = area / Math.max(cols, 1)
   const rh = 0.8 / rows
   return ports.map((p, i) => {

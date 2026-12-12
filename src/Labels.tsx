@@ -46,15 +46,24 @@ export function Labels() {
   const tool = useStore((s) => s.tool.t)
   const start = useStore((s) => s.wallStart)
   const hover = useStore((s) => s.hover)
+  const openRack = useStore((s) => s.openRack)
   const items: ReactNode[] = []
 
   if (show.labels) {
     for (const d of project.devices) {
       const sel = selected === d.id || pendingFrom === d.id
-      if (d.rackId && !sel) continue
+      if (d.rackId && !sel && d.rackId !== openRack) continue
       const t = typeOf(project, d.typeId)
       const { pos } = placement(project, d)
-      const at: Vec3 = [pos[0], pos[1] + (view === '2d' ? t.h : 0), pos[2]]
+      let at: Vec3 = [pos[0], pos[1] + (view === '2d' ? t.h : 0), pos[2]]
+      const rk = d.rackId ? project.devices.find((v) => v.id === d.rackId) : undefined
+      if (rk && view === '3d') {
+        // dentro del rack: la etiqueta va al costado derecho, a la altura del equipo
+        const rt = typeOf(project, rk.typeId)
+        const lx = rt.w / 2 + 0.04, lz = rt.d / 2
+        const s = Math.sin(rk.rotY), c = Math.cos(rk.rotY)
+        at = [rk.pos[0] + lx * c + lz * s, pos[1] + t.h / 2, rk.pos[2] - lx * s + lz * c]
+      }
       const name = d.rackId ? `U${d.u} · ${d.name}` : d.name
       const onClick = (e: React.MouseEvent) => {
         e.stopPropagation()
@@ -76,7 +85,7 @@ export function Labels() {
               <span className="nm">{name}</span>
             </div>
           ) : (
-            <div className={'tag' + (sel ? ' sel' : '')} onClick={onClick} onDoubleClick={() => focusDevice(d.id)}>{name}</div>
+            <div className={'tag' + (sel ? ' sel' : '') + (rk ? ' side' : '')} onClick={onClick} onDoubleClick={() => focusDevice(d.id)}>{name}</div>
           )}
         </Anchor>,
       )

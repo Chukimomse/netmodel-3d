@@ -1,13 +1,17 @@
 export type Vec3 = [number, number, number]
 export type Vec2 = [number, number]
 
-export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'shelf' | 'desk' | 'custom'
+export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'shelf' | 'desk' | 'ups' | 'nvr' | 'monitor' | 'custom'
 
 /** Un modelo de equipo (del catálogo o creado por el usuario). Medidas en metros. */
 export interface DeviceType {
   id: string
   name: string
   kind: Kind
+  /** Categoría en la librería. */
+  cat?: string
+  /** Variante de forma (cámara domo, escritorio sin PC…). */
+  shape?: 'dome' | 'plain'
   w: number
   h: number
   d: number
@@ -55,6 +59,16 @@ export interface Wall {
   thickness: number
   /** Atenuación Wi‑Fi al atravesar el muro, en dB (por defecto 12, hormigón). */
   loss?: number
+  /** Altura de la base del muro (nivel del piso donde está), en m. */
+  base?: number
+}
+
+/** Losa de piso poligonal. y = altura de la cara superior. */
+export interface Floor {
+  id: string
+  pts: Vec2[]
+  y: number
+  thickness: number
 }
 
 /** Imagen de fondo (satélite o plano) a escala real, centrada en el origen. */
@@ -100,6 +114,7 @@ export interface Project {
   customTypes: DeviceType[]
   ground?: Ground
   buildings?: Building[]
+  floors?: Floor[]
 }
 
 export type Tool =

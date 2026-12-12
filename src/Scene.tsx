@@ -2,27 +2,30 @@ import { Edges, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } fro
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { deviceClick, focusDevice, groundClick, groundHover, startDrag } from './actions'
+import { choosePort, deviceClick, focusDevice, groundClick, groundHover, startDrag } from './actions'
 import { CABLES } from './catalog'
 import { connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
 import { useStore } from './store'
 import { frontTex, topTex } from './textures'
-import type { Building, Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
+import type { Building, Conn, Device, DeviceType, Floor, Vec2, Vec3, Wall } from './types'
 import { computeHeat, listAps } from './wifi'
 import { FloorCeiling } from './Rooms'
-import { DeskModel, MountExtras, RackModel, ShelfModel } from './Models'
-import { cableColor, usedPorts } from './ports'
+import { DeskModel, DomeModel, MonitorModel, MountExtras, RackModel, ShelfModel } from './Models'
+import { cableColor, hasPanel, portLayout, usedPorts } from './ports'
 import { Projector } from './Labels'
-import { AdaptiveGrid, CameraView, FocusController, RotateGizmo, WallHandles } from './Tools3D'
+import { AdaptiveGrid, CameraView, DragController, FocusController, NavBridge, navApi, RotateGizmo, WallHandles } from './Tools3D'
 
 const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
 
 function Ground() {
+  const level = useStore((s) => s.level)
   return (
     <mesh
       rotation-x={-Math.PI / 2}
+      position-y={level}
       onPointerMove={(e) => groundHover(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
       onClick={(e) => isClick(e) && groundClick(e.point.x, e.point.z, e.nativeEvent.shiftKey)}
+      onDoubleClick={(e) => { if (useStore.getState().tool.t === 'select') navApi.goTo(e.point.x, e.point.z) }}
     >
       <planeGeometry args={[4000, 4000]} />
       <meshBasicMaterial transparent opacity={0} depthWrite={false} />
@@ -39,7 +42,7 @@ function WallMesh({ w }: { w: Wall }) {
   const ang = -Math.atan2(w.b[1] - w.a[1], w.b[0] - w.a[0])
   return (
     <mesh
-      position={[mx, w.height / 2, mz]}
+      position={[mx, (w.base ?? 0) + w.height / 2, mz]}
       rotation-y={ang}
       castShadow
       receiveShadow
@@ -74,6 +77,7 @@ function DeviceObj({ d }: { d: Device }) {
   const { pos, rotY } = placement(project, d)
   const usedSig = [...usedPorts(project, d.id)].map(([k, c]) => `${k}:${c.cable}`).join(',')
   const glass = useStore((s) => s.show.glass)
+  const openRack = useStore((s) => s.openRack)
   const mats = useMemo(() => {
     const used = new Map<number, string>()
     for (const part of usedSig ? usedSig.split(',') : []) { const [k, cb] = part.split(':'); used.set(+k, cableColor(cb as never)) }
@@ -86,23 +90,33 @@ function DeviceObj({ d }: { d: Device }) {
       const tool = useStore.getState().tool.t
       if (!isClick(e) || (tool !== 'select' && tool !== 'connect')) return
       e.stopPropagation()
+      // en modo Conectar, un clic sobre un puerto del frente lo elige directamente
+      if (tool === 'connect' && e.face?.materialIndex === 4 && e.uv && hasPanel(t)) {
+        const u = e.uv.x, v = 1 - e.uv.y
+        const i = portLayout(t).findIndex((L) => Math.abs(L.u - u) <= L.w / 2 + 0.01 && Math.abs(L.v - v) <= L.h / 2 + 0.05)
+        if (i >= 0 && !usedPorts(useStore.getState().project, d.id).has(i)) return choosePort(d.id, i)
+      }
       deviceClick(d.id)
     },
     onDoubleClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); focusDevice(d.id) },
     onPointerDown: (e: ThreeEvent<PointerEvent>) => {
       if (useStore.getState().tool.t !== 'select' || (d.rackId && !t.rackable) || e.button !== 0) return
       e.stopPropagation()
-      startDrag(d.id)
+      startDrag(d.id, e.point)
     },
   }
 
   let body: React.ReactNode
   if (t.kind === 'rack') {
-    body = <group {...handlers}><RackModel t={t} highlight={selected || pending} hl={hl} glass={glass} /></group>
+    body = <group {...handlers}><RackModel t={t} highlight={selected || pending} hl={hl} glass={glass} open={openRack === d.id} /></group>
   } else if (t.kind === 'shelf') {
     body = <group {...handlers}><ShelfModel t={t} />{(selected || pending) && <mesh position-y={t.h / 2}><boxGeometry args={[t.w, t.h, t.d]} /><meshBasicMaterial visible={false} /><Edges color={hl} /></mesh>}</group>
   } else if (t.kind === 'desk') {
     body = <group {...handlers}><DeskModel t={t} highlight={selected || pending} hl={hl} /></group>
+  } else if (t.kind === 'monitor') {
+    body = <group {...handlers}><MonitorModel t={t} highlight={selected || pending} hl={hl} /></group>
+  } else if (t.kind === 'camera' && t.shape === 'dome') {
+    body = <group {...handlers}><DomeModel t={t} highlight={selected || pending} hl={hl} /></group>
   } else if (t.kind === 'ap') {
     body = (
       <mesh position-y={t.h / 2} material={mats} {...handlers}>
@@ -195,7 +209,7 @@ function HeatLayer() {
   useFrame(({ clock }) => { mat.uniforms.time.value = clock.elapsedTime; mat.uniforms.pulse.value = pulse ? 1 : 0 })
   if (!heat) return null
   return (
-    <mesh rotation-x={-Math.PI / 2} position={[heat.x0 + heat.w / 2, 0.025, heat.z0 + heat.d / 2]} material={mat} raycast={() => null}>
+    <mesh rotation-x={-Math.PI / 2} position={[heat.x0 + heat.w / 2, 0.04, heat.z0 + heat.d / 2]} material={mat} raycast={() => null}>
       <planeGeometry args={[heat.w, heat.d]} />
     </mesh>
   )
@@ -329,7 +343,7 @@ function DrawPreview() {
   const color = SNAP_COLOR[snapInfo?.kind ?? 'grid']
   const showSnap = tool === 'wall' || !!dragEnd
   const cursor = (
-    <mesh ref={ring} position={[hover[0], 0.06, hover[1]]} rotation-x={-Math.PI / 2} raycast={() => null} renderOrder={9}>
+    <mesh ref={ring} position={[hover[0], useStore.getState().level + 0.06, hover[1]]} rotation-x={-Math.PI / 2} raycast={() => null} renderOrder={9}>
       <ringGeometry args={snapInfo?.kind === 'end' ? [7, 11, 24] : [5, 8, 24]} />
       <meshBasicMaterial color={showSnap ? color : '#f97316'} depthTest={false} />
     </mesh>
@@ -337,13 +351,26 @@ function DrawPreview() {
   const guides = showSnap && snapInfo?.guides.map((g, i) => (
     <Line key={i} points={[[g[0][0], 0.05, g[0][1]], [g[1][0], 0.05, g[1][1]]]} color="#22d3ee" lineWidth={1} dashed dashSize={0.25} gapSize={0.2} depthTest={false} />
   ))
+  const floorPts = useStore.getState().floorPts
+  const drawKind = useStore.getState().drawKind
+  const level = useStore.getState().level
+  if (tool === 'wall' && drawKind === 'piso' && floorPts.length) {
+    const pts = [...floorPts, hover].map(([x, z]) => [x, level + 0.06, z] as Vec3)
+    return (
+      <>
+        {cursor}{guides}
+        <Line points={pts} color="#22d3ee" lineWidth={2} />
+        <Line points={[pts[pts.length - 1], pts[0]]} color="#22d3ee" lineWidth={1} dashed dashSize={0.3} gapSize={0.2} />
+      </>
+    )
+  }
   if (tool === 'wall' && start) {
     const L = Math.hypot(hover[0] - start[0], hover[1] - start[1])
     const ang = -Math.atan2(hover[1] - start[1], hover[0] - start[0])
     return (
       <>
         {cursor}{guides}
-        <mesh position={[(start[0] + hover[0]) / 2, wallH / 2, (start[1] + hover[1]) / 2]} rotation-y={ang} raycast={() => null}>
+        <mesh position={[(start[0] + hover[0]) / 2, level + wallH / 2, (start[1] + hover[1]) / 2]} rotation-y={ang} raycast={() => null}>
           <boxGeometry args={[L + 0.15, wallH, 0.15]} />
           <meshBasicMaterial color="#f97316" transparent opacity={0.25} depthWrite={false} />
         </mesh>
@@ -373,8 +400,8 @@ function Cameras() {
     </>
   ) : (
     <>
-      <PerspectiveCamera makeDefault position={[12, 18, 24]} fov={50} near={0.05} far={2000} />
-      <OrbitControls key="3d" makeDefault target={[2, 0, 0]} enabled={!dragging} maxPolarAngle={Math.PI / 2 - 0.02} />
+      <PerspectiveCamera makeDefault position={[12, 18, 24]} fov={50} near={0.2} far={2000} />
+      <OrbitControls key="3d" makeDefault target={[2, 0, 0]} enabled={!dragging} maxPolarAngle={Math.PI / 2 - 0.02} zoomToCursor enableDamping dampingFactor={0.12} />
     </>
   )
 }
@@ -388,7 +415,7 @@ function GroundImage() {
     return t
   }, [g.image])
   return (
-    <mesh rotation-x={-Math.PI / 2} position-y={-0.004} raycast={() => null} receiveShadow>
+    <mesh rotation-x={-Math.PI / 2} position-y={-0.02} raycast={() => null} receiveShadow>
       <planeGeometry args={[g.w, g.d]} />
       <meshBasicMaterial map={tex} toneMapped={false} transparent={(g.opacity ?? 1) < 1} opacity={g.opacity ?? 1} />
     </mesh>
@@ -417,12 +444,36 @@ function BuildingMesh({ b }: { b: Building }) {
   )
 }
 
+function FloorMesh({ f }: { f: Floor }) {
+  const selected = useStore((s) => s.selected === f.id)
+  const geo = useMemo(() => {
+    const sh = new THREE.Shape(f.pts.map(([x, z]) => new THREE.Vector2(x, -z)))
+    const g = new THREE.ExtrudeGeometry(sh, { depth: f.thickness, bevelEnabled: false })
+    g.rotateX(-Math.PI / 2)
+    return g
+  }, [f.pts, f.thickness])
+  return (
+    <mesh geometry={geo} position-y={f.y - f.thickness} receiveShadow castShadow
+      onClick={(e) => {
+        if (useStore.getState().tool.t !== 'select' || !isClick(e)) return
+        e.stopPropagation()
+        useStore.getState().set({ selected: f.id })
+      }}>
+      <meshStandardMaterial color={selected ? '#fdba74' : '#8b8f96'} roughness={0.95} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+      <Edges color={selected ? '#f97316' : '#5b6068'} />
+    </mesh>
+  )
+}
+
 function Contents() {
   const project = useStore((s) => s.project)
+  const view = useStore((s) => s.view)
+  const level = useStore((s) => s.level)
   const show = useStore((s) => s.show)
   return (
     <>
-      {project.walls.map((w) => <WallMesh key={w.id} w={w} />)}
+      {project.walls.filter((w) => view === '3d' || (w.base ?? 0) <= level).map((w) => <WallMesh key={w.id} w={w} />)}
+      {(project.floors ?? []).filter((f) => view === '3d' || f.y <= level).map((f) => <FloorMesh key={f.id} f={f} />)}
       {project.devices.map((d) => <DeviceObj key={d.id} d={d} />)}
       {show.cables && project.conns.map((c) => <ConnLine key={c.id} c={c} />)}
       {show.coverage && <HeatLayer />}
@@ -452,7 +503,7 @@ export default function Scene() {
       <AdaptiveGrid visible={!hasGround} />
       <mesh rotation-x={-Math.PI / 2} receiveShadow position-y={-0.01} raycast={() => null}>
         <planeGeometry args={[4000, 4000]} />
-        <shadowMaterial opacity={0.35} />
+        <meshStandardMaterial color="#12161c" roughness={1} />
       </mesh>
       <Ground />
       <Contents />
@@ -460,6 +511,8 @@ export default function Scene() {
       <Projector />
       <RotateGizmo />
       <FocusController />
+      <DragController />
+      <NavBridge />
       <WallHandles />
     </Canvas>
   )

@@ -1,5 +1,6 @@
 import { Edges } from '@react-three/drei'
-import { useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { U } from './catalog'
 import type { DeviceType } from './types'
@@ -20,7 +21,7 @@ function railTexture(units: number) {
 }
 
 /** Rack o gabinete: estructura, rieles de 19" con agujeros, techo, base y paneles laterales translúcidos. */
-export function RackModel({ t, highlight, hl, glass }: { t: DeviceType; highlight: boolean; hl: string; glass: boolean }) {
+export function RackModel({ t, highlight, hl, glass, open }: { t: DeviceType; highlight: boolean; hl: string; glass: boolean; open: boolean }) {
   const units = Math.floor((t.h - 0.12) / U)
   const rail = useMemo(() => railTexture(units), [units])
   const post = 0.035
@@ -53,11 +54,42 @@ export function RackModel({ t, highlight, hl, glass }: { t: DeviceType; highligh
           <meshStandardMaterial color="#334155" transparent opacity={glass ? 0.08 : 0.22} depthWrite={false} side={THREE.DoubleSide} />
         </mesh>
       ))}
-      {/* volumen invisible para seleccionar y arrastrar */}
-      <mesh position-y={t.h / 2} userData={{ hit: true }}>
-        <boxGeometry args={[t.w, t.h, t.d]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-        {highlight && <Edges color={hl} />}
+      <RackDoor t={t} open={open} />
+      {highlight && (
+        <mesh position-y={t.h / 2} raycast={() => null}>
+          <boxGeometry args={[t.w, t.h, t.d]} />
+          <meshBasicMaterial visible={false} />
+          <Edges color={hl} />
+        </mesh>
+      )}
+    </group>
+  )
+}
+
+/** Puerta frontal de vidrio con bisagra a la izquierda; se abre al hacer doble clic en el rack. */
+function RackDoor({ t, open }: { t: DeviceType; open: boolean }) {
+  const g = useRef<THREE.Group>(null)
+  useFrame((_, dt) => {
+    if (!g.current) return
+    const target = open ? -1.95 : 0
+    g.current.rotation.y += (target - g.current.rotation.y) * Math.min(1, dt * 8)
+  })
+  const w = t.w - 0.01, h = t.h - 0.1
+  return (
+    <group ref={g} position={[-t.w / 2 + 0.005, t.h / 2, t.d / 2 + 0.006]}>
+      <mesh position-x={w / 2} raycast={() => null}>
+        <boxGeometry args={[w, h, 0.006]} />
+        <meshStandardMaterial color="#64748b" transparent opacity={0.18} metalness={0.3} roughness={0.1} depthWrite={false} />
+      </mesh>
+      {[[w / 2, h / 2 - 0.015, w, 0.03], [w / 2, -h / 2 + 0.015, w, 0.03], [0.015, 0, 0.03, h], [w - 0.015, 0, 0.03, h]].map(([x, y, sw, sh], i) => (
+        <mesh key={i} position={[x, y, 0.004]} raycast={() => null}>
+          <boxGeometry args={[sw, sh, 0.012]} />
+          <meshStandardMaterial color="#1f2329" metalness={0.4} />
+        </mesh>
+      ))}
+      <mesh position={[w - 0.04, 0, 0.02]} raycast={() => null}>
+        <boxGeometry args={[0.02, 0.14, 0.02]} />
+        <meshStandardMaterial color="#9ca3af" metalness={0.8} roughness={0.3} />
       </mesh>
     </group>
   )
@@ -71,13 +103,13 @@ export function ShelfModel({ t }: { t: DeviceType }) {
         <boxGeometry args={[t.w, 0.004, t.d]} />
         <meshStandardMaterial color={t.color} metalness={0.5} roughness={0.45} />
       </mesh>
-      <mesh position={[0, U / 2, t.d / 2 - 0.002]}>
-        <boxGeometry args={[t.w, U, 0.004]} />
+      <mesh position={[0, t.h / 2, t.d / 2 - 0.002]}>
+        <boxGeometry args={[t.w, t.h, 0.004]} />
         <meshStandardMaterial color={t.color} metalness={0.5} roughness={0.45} />
       </mesh>
       {[-1, 1].map((s) => (
-        <mesh key={s} position={[s * (t.w / 2 + 0.0085), U / 2, t.d / 2 - 0.004]}>
-          <boxGeometry args={[0.017, U, 0.003]} />
+        <mesh key={s} position={[s * (t.w / 2 + 0.0085), t.h / 2, t.d / 2 - 0.004]}>
+          <boxGeometry args={[0.017, t.h, 0.003]} />
           <meshStandardMaterial color="#8b949e" metalness={0.6} roughness={0.35} />
         </mesh>
       ))}
@@ -141,6 +173,14 @@ export function DeskModel({ t, highlight, hl }: { t: DeviceType; highlight: bool
           <meshStandardMaterial color="#3f3f46" metalness={0.5} roughness={0.4} />
         </mesh>
       ))}
+      {t.shape !== 'plain' && <DeskGear t={t} top={top} />}
+    </group>
+  )
+}
+
+function DeskGear({ t, top }: { t: DeviceType; top: number }) {
+  return (
+    <group>
       {/* monitor */}
       <mesh position={[0, top + 0.09, -t.d / 2 + 0.15]} castShadow>
         <boxGeometry args={[0.05, 0.16, 0.05]} />
@@ -167,6 +207,42 @@ export function DeskModel({ t, highlight, hl }: { t: DeviceType; highlight: bool
       <mesh position={[t.w * 0.38, 0.22, -t.d / 2 + 0.3]} castShadow>
         <boxGeometry args={[0.19, 0.44, 0.42]} />
         <meshStandardMaterial color="#111827" metalness={0.3} />
+      </mesh>
+    </group>
+  )
+}
+
+/** Monitor suelto con su pie. */
+export function MonitorModel({ t, highlight, hl }: { t: DeviceType; highlight: boolean; hl: string }) {
+  return (
+    <group>
+      <mesh position={[0, 0.01, 0]}><boxGeometry args={[0.22, 0.02, 0.16]} /><meshStandardMaterial color="#27272a" /></mesh>
+      <mesh position={[0, 0.1, -0.03]}><boxGeometry args={[0.04, 0.18, 0.03]} /><meshStandardMaterial color="#27272a" /></mesh>
+      <mesh position={[0, t.h - 0.17, 0]} castShadow userData={{ hit: true }}>
+        <boxGeometry args={[t.w, 0.34, 0.025]} />
+        <meshStandardMaterial color="#18181b" />
+        {highlight && <Edges color={hl} />}
+      </mesh>
+      <mesh position={[0, t.h - 0.17, 0.0135]}>
+        <planeGeometry args={[t.w - 0.03, 0.31]} />
+        <meshStandardMaterial color="#1e3a8a" emissive="#1d4ed8" emissiveIntensity={0.35} />
+      </mesh>
+    </group>
+  )
+}
+
+/** Cámara domo: base y cúpula ahumada. */
+export function DomeModel({ t, highlight, hl }: { t: DeviceType; highlight: boolean; hl: string }) {
+  return (
+    <group>
+      <mesh position-y={t.h - 0.015} castShadow userData={{ hit: true }}>
+        <cylinderGeometry args={[t.w / 2, t.w / 2, 0.03, 28]} />
+        <meshStandardMaterial color={t.color} />
+        {highlight && <Edges color={hl} />}
+      </mesh>
+      <mesh position-y={t.h - 0.03} rotation-x={Math.PI}>
+        <sphereGeometry args={[t.w * 0.38, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
+        <meshStandardMaterial color="#111827" transparent opacity={0.85} metalness={0.4} roughness={0.15} />
       </mesh>
     </group>
   )
