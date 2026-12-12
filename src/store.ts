@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { sampleProject } from './sample'
+import { ensurePorts } from './actions'
 import type { CableKind, Project, Route, Tool, Vec2 } from './types'
 import type { Snap } from './geometry'
 
@@ -10,13 +11,13 @@ function initial(): Project {
     const s = localStorage.getItem(LS)
     if (s) {
       const p = JSON.parse(s)
-      if (p && p.version === 1 && Array.isArray(p.devices)) return p
+      if (p && p.version === 1 && Array.isArray(p.devices)) return ensurePorts(p)
     }
   } catch { /* sin almacenamiento */ }
-  return sampleProject()
+  return ensurePorts(sampleProject())
 }
 
-export interface Show { labels: boolean; coverage: boolean; pulse: boolean; rays: boolean; cones: boolean; glass: boolean; cables: boolean }
+export interface Show { labels: boolean; coverage: boolean; pulse: boolean; rays: boolean; cones: boolean; glass: boolean; cables: boolean; floor: boolean; ceiling: boolean }
 
 interface State {
   project: Project
@@ -37,6 +38,10 @@ interface State {
   snapStep: number
   wallHeight: number
   snapInfo: Snap | null
+  manualPorts: boolean
+  portPick: string | null
+  pendingPort: number | undefined
+  focus: { target: [number, number, number]; radius: number; n: number } | null
   set: (p: Partial<State>) => void
   commit: (fn: (p: Project) => Project, record?: boolean) => void
   undo: () => void
@@ -53,7 +58,7 @@ export const useStore = create<State>((set) => ({
   selected: null,
   cable: 'cat6',
   route: 'bandeja',
-  show: { labels: true, coverage: true, pulse: true, rays: false, cones: true, glass: false, cables: true },
+  show: { labels: true, coverage: true, pulse: true, rays: false, cones: true, glass: false, cables: true, floor: true, ceiling: false },
   pendingFrom: null,
   wallStart: null,
   hover: null,
@@ -63,6 +68,10 @@ export const useStore = create<State>((set) => ({
   snapStep: 0.5,
   wallHeight: 3,
   snapInfo: null,
+  manualPorts: false,
+  portPick: null,
+  pendingPort: undefined,
+  focus: null,
   set: (p) => set(p),
   commit: (fn, record = true) =>
     set((s) => ({

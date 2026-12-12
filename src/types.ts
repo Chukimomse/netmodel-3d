@@ -1,7 +1,7 @@
 export type Vec3 = [number, number, number]
 export type Vec2 = [number, number]
 
-export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'custom'
+export type Kind = 'switch' | 'router' | 'ap' | 'camera' | 'rack' | 'patch' | 'ptp' | 'shelf' | 'desk' | 'custom'
 
 /** Un modelo de equipo (del catálogo o creado por el usuario). Medidas en metros. */
 export interface DeviceType {
@@ -14,6 +14,8 @@ export interface DeviceType {
   color: string
   mountY: number
   ports?: number
+  /** Puertos SFP (fibra) además de los RJ45. */
+  sfp?: number
   rackable?: boolean
   /** Se pega a la pared al acercarlo (rack, gabinete, cámara, antena…). */
   wallMount?: boolean
@@ -39,6 +41,8 @@ export interface Device {
   range?: number
   rackId?: string
   u?: number
+  /** Montaje en rack: sobre bandeja (por defecto) o atornillado a los rieles. */
+  mount?: 'bandeja' | 'tornillos'
   /** false = ocultar la cobertura Wi‑Fi (AP) o la zona de visión (cámara) */
   showCoverage?: boolean
 }
@@ -81,6 +85,9 @@ export interface Conn {
   to: string
   cable: CableKind
   route: Route
+  /** Índice del puerto usado en cada extremo. */
+  fromPort?: number
+  toPort?: number
 }
 
 export interface Project {

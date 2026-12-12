@@ -2,15 +2,18 @@ import { Edges, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } fro
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { deviceClick, groundClick, groundHover, startDrag } from './actions'
+import { deviceClick, focusDevice, groundClick, groundHover, startDrag } from './actions'
 import { CABLES } from './catalog'
 import { connPoints, fresnel, placement, segHit, typeOf, wallLen, wallsCrossed } from './geometry'
 import { useStore } from './store'
 import { frontTex, topTex } from './textures'
 import type { Building, Conn, Device, DeviceType, Vec2, Vec3, Wall } from './types'
-import { computeHeat } from './wifi'
+import { computeHeat, listAps } from './wifi'
+import { FloorCeiling } from './Rooms'
+import { DeskModel, MountExtras, RackModel, ShelfModel } from './Models'
+import { cableColor, usedPorts } from './ports'
 import { Projector } from './Labels'
-import { AdaptiveGrid, CameraView, RotateGizmo, WallHandles } from './Tools3D'
+import { AdaptiveGrid, CameraView, FocusController, RotateGizmo, WallHandles } from './Tools3D'
 
 const isClick = (e: ThreeEvent<MouseEvent>) => e.delta < 5
 
@@ -53,9 +56,9 @@ function WallMesh({ w }: { w: Wall }) {
   )
 }
 
-function makeMats(t: DeviceType): THREE.Material[] {
+function makeMats(t: DeviceType, used: Map<number, string>): THREE.Material[] {
   const side = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.55, metalness: 0.25 })
-  const ft = frontTex(t), tt = topTex(t)
+  const ft = frontTex(t, used), tt = topTex(t)
   const front = ft ? new THREE.MeshStandardMaterial({ map: ft, roughness: 0.5 }) : side
   const top = tt ? new THREE.MeshStandardMaterial({ map: tt, roughness: 0.6 }) : side
   if (t.kind === 'ap') return [side, top, side]
@@ -69,7 +72,13 @@ function DeviceObj({ d }: { d: Device }) {
   const pending = useStore((s) => s.pendingFrom === d.id)
   const t = typeOf(project, d.typeId)
   const { pos, rotY } = placement(project, d)
-  const mats = useMemo(() => makeMats(t), [t])
+  const usedSig = [...usedPorts(project, d.id)].map(([k, c]) => `${k}:${c.cable}`).join(',')
+  const glass = useStore((s) => s.show.glass)
+  const mats = useMemo(() => {
+    const used = new Map<number, string>()
+    for (const part of usedSig ? usedSig.split(',') : []) { const [k, cb] = part.split(':'); used.set(+k, cableColor(cb as never)) }
+    return makeMats(t, used)
+  }, [t, usedSig])
   const hl = pending ? '#e879f9' : '#f97316'
 
   const handlers = {
@@ -79,6 +88,7 @@ function DeviceObj({ d }: { d: Device }) {
       e.stopPropagation()
       deviceClick(d.id)
     },
+    onDoubleClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); focusDevice(d.id) },
     onPointerDown: (e: ThreeEvent<PointerEvent>) => {
       if (useStore.getState().tool.t !== 'select' || (d.rackId && !t.rackable) || e.button !== 0) return
       e.stopPropagation()
@@ -88,13 +98,11 @@ function DeviceObj({ d }: { d: Device }) {
 
   let body: React.ReactNode
   if (t.kind === 'rack') {
-    body = (
-      <mesh position-y={t.h / 2} {...handlers}>
-        <boxGeometry args={[t.w, t.h, t.d]} />
-        <meshStandardMaterial color={t.color} transparent opacity={0.28} depthWrite={false} />
-        <Edges color={selected || pending ? hl : '#94a3b8'} />
-      </mesh>
-    )
+    body = <group {...handlers}><RackModel t={t} highlight={selected || pending} hl={hl} glass={glass} /></group>
+  } else if (t.kind === 'shelf') {
+    body = <group {...handlers}><ShelfModel t={t} />{(selected || pending) && <mesh position-y={t.h / 2}><boxGeometry args={[t.w, t.h, t.d]} /><meshBasicMaterial visible={false} /><Edges color={hl} /></mesh>}</group>
+  } else if (t.kind === 'desk') {
+    body = <group {...handlers}><DeskModel t={t} highlight={selected || pending} hl={hl} /></group>
   } else if (t.kind === 'ap') {
     body = (
       <mesh position-y={t.h / 2} material={mats} {...handlers}>
@@ -141,19 +149,26 @@ function DeviceObj({ d }: { d: Device }) {
     )
   }
 
-  return <group position={pos} rotation-y={rotY}>{body}</group>
+  const rack = d.rackId ? project.devices.find((v) => v.id === d.rackId) : undefined
+  return (
+    <group position={pos} rotation-y={rotY}>
+      {body}
+      {rack && t.kind !== 'shelf' && <MountExtras t={t} mount={d.mount ?? 'bandeja'} rackDepth={typeOf(project, rack.typeId).d} />}
+    </group>
+  )
 }
 
-const heatVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`
-const heatFrag = `uniform sampler2D heat; uniform sampler2D dist; uniform float time; uniform float distMax; uniform float pulse; varying vec2 vUv;
+const heatVert = `varying vec2 vUv; varying vec2 wp; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); wp = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }`
+const heatFrag = `uniform sampler2D heat; uniform float time; uniform float pulse; uniform vec2 aps[16]; uniform int nAps; varying vec2 vUv; varying vec2 wp;
 void main(){
   vec4 c = texture2D(heat, vUv);
   if (c.a < 0.01) discard;
-  float d = texture2D(dist, vUv).r * distMax;
+  float d = 1e9;
+  for (int i = 0; i < 16; i++) { if (i >= nAps) break; d = min(d, distance(wp, aps[i])); }
   float w = fract((d - time * 4.0) / 7.0);
-  float band = (1.0 - smoothstep(0.0, 0.06, w)) + smoothstep(0.97, 1.0, w);
+  float band = (1.0 - smoothstep(0.0, 0.05, w)) + smoothstep(0.98, 1.0, w);
   band *= pulse * smoothstep(0.0, 1.5, d);
-  gl_FragColor = vec4(min(c.rgb + band * 0.35, 1.0), min(1.0, c.a * (1.0 + band * 0.9)));
+  gl_FragColor = vec4(min(c.rgb + band * 0.3, 1.0), min(1.0, c.a * (1.0 + band * 0.8)));
 }`
 
 /** Mapa de calor Wi‑Fi: la señal pierde potencia con la distancia y con cada muro que atraviesa. */
@@ -164,20 +179,19 @@ function HeatLayer() {
   const heat = useMemo(() => computeHeat(project, !!dragging), [project.walls, project.devices, project.customTypes, dragging]) // eslint-disable-line
   const mat = useMemo(() => new THREE.ShaderMaterial({
     vertexShader: heatVert, fragmentShader: heatFrag, transparent: true, depthWrite: false,
-    uniforms: { heat: { value: null }, dist: { value: null }, time: { value: 0 }, distMax: { value: 1 }, pulse: { value: 1 } },
+    uniforms: { heat: { value: null }, time: { value: 0 }, pulse: { value: 1 }, aps: { value: Array.from({ length: 16 }, () => new THREE.Vector2(1e6, 1e6)) }, nAps: { value: 0 } },
   }), [])
   useEffect(() => {
     if (!heat) return
-    const mk = (arr: Uint8Array) => {
-      const t = new THREE.DataTexture(arr, heat.nx, heat.nz, THREE.RGBAFormat)
-      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true
-      return t
-    }
-    const h = mk(heat.data), d = mk(heat.dist)
-    h.colorSpace = THREE.SRGBColorSpace
-    mat.uniforms.heat.value = h; mat.uniforms.dist.value = d; mat.uniforms.distMax.value = heat.distMax
-    return () => { h.dispose(); d.dispose() }
-  }, [heat, mat])
+    const t = new THREE.DataTexture(heat.data, heat.nx, heat.nz, THREE.RGBAFormat)
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true
+    t.colorSpace = THREE.SRGBColorSpace
+    mat.uniforms.heat.value = t
+    const aps = listAps(project).slice(0, 16)
+    aps.forEach((a, i) => (mat.uniforms.aps.value[i] as THREE.Vector2).set(a.x, a.z))
+    mat.uniforms.nAps.value = aps.length
+    return () => t.dispose()
+  }, [heat, mat]) // eslint-disable-line
   useFrame(({ clock }) => { mat.uniforms.time.value = clock.elapsedTime; mat.uniforms.pulse.value = pulse ? 1 : 0 })
   if (!heat) return null
   return (
@@ -415,6 +429,7 @@ function Contents() {
       {show.coverage && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'ap' && d.showCoverage !== false).map((d) => <ApExtras key={d.id} d={d} />)}
       {show.cones && project.devices.filter((d) => typeOf(project, d.typeId).kind === 'camera' && d.showCoverage !== false).map((d) => <CameraView key={'v' + d.id} d={d} t={typeOf(project, d.typeId)} />)}
       {project.ground && <GroundImage />}
+      <FloorCeiling />
       {(project.buildings ?? []).map((b) => <BuildingMesh key={b.id} b={b} />)}
     </>
   )
@@ -444,6 +459,7 @@ export default function Scene() {
       <DrawPreview />
       <Projector />
       <RotateGizmo />
+      <FocusController />
       <WallHandles />
     </Canvas>
   )

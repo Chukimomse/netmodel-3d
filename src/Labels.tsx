@@ -1,7 +1,8 @@
 import { useFrame } from '@react-three/fiber'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { deviceClick, placeDevice, startDrag } from './actions'
+import { choosePort, deviceClick, focusDevice, placeDevice, startDrag } from './actions'
+import { portsOf, usedPorts } from './ports'
 import { CABLES, KIND_ABBR, KIND_COLOR } from './catalog'
 import { connLength, connPoints, fmtM, placement, typeOf, wallsCrossed } from './geometry'
 import { useStore } from './store'
@@ -70,12 +71,12 @@ export function Labels() {
       items.push(
         <Anchor key={'d' + d.id} id={'d' + d.id} pos={at}>
           {view === '2d' ? (
-            <div className={'mk' + (sel ? ' sel' : '')} onClick={onClick} onPointerDown={onDown}>
+            <div className={'mk' + (sel ? ' sel' : '')} onClick={onClick} onPointerDown={onDown} onDoubleClick={() => focusDevice(d.id)}>
               <span className="ic">{icon}</span>
               <span className="nm">{name}</span>
             </div>
           ) : (
-            <div className={'tag' + (sel ? ' sel' : '')} onClick={onClick}>{name}</div>
+            <div className={'tag' + (sel ? ' sel' : '')} onClick={onClick} onDoubleClick={() => focusDevice(d.id)}>{name}</div>
           )}
         </Anchor>,
       )
@@ -99,6 +100,34 @@ export function Labels() {
         )
       }
     }
+  }
+  const portPick = useStore((s) => s.portPick)
+  const pickDev = portPick ? project.devices.find((v) => v.id === portPick) : undefined
+  if (pickDev) {
+    const t = typeOf(project, pickDev.typeId)
+    const { pos } = placement(project, pickDev)
+    const used = usedPorts(project, pickDev.id)
+    const ports = portsOf(t)
+    items.push(
+      <Anchor key="pick" id="pick" pos={[pos[0], pos[1] + t.h, pos[2]]}>
+        <div className="portpick" onClick={(e) => e.stopPropagation()}>
+          <div className="pph"><b>{pickDev.name}</b><span>{pendingFrom ? 'Puerto de destino' : 'Puerto de origen'}</span></div>
+          <div className="ppg">
+            {ports.map((pt, i) => {
+              const c = used.get(i)
+              return (
+                <button key={i} disabled={!!c} className={pt.kind} title={c ? 'Ocupado' : pt.kind === 'sfp' ? 'SFP (fibra)' : 'RJ45 (cobre)'}
+                  onClick={() => choosePort(pickDev.id, i)}>{pt.name}</button>
+              )
+            })}
+          </div>
+          <div className="row">
+            <button className="pri" onClick={() => choosePort(pickDev.id, undefined)}>Automático</button>
+            <button onClick={() => useStore.getState().set({ portPick: null })}>Cancelar</button>
+          </div>
+        </div>
+      </Anchor>,
+    )
   }
   if (tool === 'wall' && start && hover) {
     const L = Math.hypot(hover[0] - start[0], hover[1] - start[1])

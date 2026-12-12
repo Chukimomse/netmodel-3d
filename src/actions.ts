@@ -1,6 +1,7 @@
-import { freeU, placement, rackAt, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
+import { connLength, freeU, placement, rackAt, snap, snapWall, typeOf, uid, wallMountSnap } from './geometry'
+import { autoPort, portsOf } from './ports'
 import { useStore } from './store'
-import type { Device, Project, Vec2 } from './types'
+import type { Conn, Device, Project, Vec2 } from './types'
 
 const S = () => useStore.getState()
 const sameP = (a: Vec2, b: Vec2) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6
@@ -75,7 +76,7 @@ export function groundClick(x: number, z: number, shift: boolean) {
   } else if (tool.t === 'place') {
     placeDevice(tool.typeId, x, z)
   } else if (tool.t === 'connect') {
-    s.set({ pendingFrom: null })
+    s.set({ pendingFrom: null, pendingPort: undefined, portPick: null })
   } else {
     s.set({ selected: null })
   }
@@ -98,14 +99,61 @@ export function placeDevice(typeId: string, x: number, z: number) {
 export function deviceClick(id: string) {
   const s = S()
   if (s.tool.t === 'connect') {
-    if (!s.pendingFrom) return s.set({ pendingFrom: id, selected: id })
-    if (s.pendingFrom === id) return s.set({ pendingFrom: null })
-    const c = { id: uid(), from: s.pendingFrom, to: id, cable: s.cable, route: s.route }
-    s.commit((p) => ({ ...p, conns: [...p.conns, c] }))
-    s.set({ pendingFrom: null, selected: c.id })
+    if (s.pendingFrom === id) return s.set({ pendingFrom: null, pendingPort: undefined, portPick: null })
+    const d = s.project.devices.find((v) => v.id === id)
+    if (!d) return
+    if (s.manualPorts && portsOf(typeOf(s.project, d.typeId)).length > 1) return s.set({ portPick: id, selected: id })
+    choosePort(id, undefined)
   } else {
     s.set({ selected: id })
   }
+}
+
+/** Elige el puerto (o automático si es undefined) del equipo en el modo Conectar. */
+export function choosePort(id: string, port: number | undefined) {
+  const s = S()
+  const d = s.project.devices.find((v) => v.id === id)
+  if (!d) return
+  const pr = s.project
+  const pt = port ?? autoPort(pr, d, s.cable)
+  if (!s.pendingFrom) return s.set({ pendingFrom: id, pendingPort: pt, selected: id, portPick: null })
+  const c: Conn = { id: uid(), from: s.pendingFrom, to: id, cable: s.cable, route: s.route, fromPort: s.pendingPort, toPort: pt }
+  s.commit((p) => ({ ...p, conns: [...p.conns, c] }))
+  s.set({ pendingFrom: null, pendingPort: undefined, portPick: null, selected: c.id })
+}
+
+/** Reasigna los puertos de un equipo en orden: los cables más cortos a los primeros puertos. */
+export function reorderPorts(id: string) {
+  const s = S()
+  const pr = s.project
+  const d = pr.devices.find((v) => v.id === id)
+  if (!d) return
+  const ports = portsOf(typeOf(pr, d.typeId))
+  const mine = pr.conns.filter((c) => (c.from === id || c.to === id) && c.cable !== 'radio')
+    .map((c) => ({ c, L: connLength(pr, c) })).sort((x, y) => x.L - y.L)
+  const next = { rj45: ports.map((p, i) => (p.kind === 'rj45' ? i : -1)).filter((i) => i >= 0), sfp: ports.map((p, i) => (p.kind === 'sfp' ? i : -1)).filter((i) => i >= 0) }
+  const assign = new Map<string, number>()
+  for (const { c } of mine) {
+    const want = c.cable.startsWith('fibra') && next.sfp.length ? 'sfp' : 'rj45'
+    const i = next[want].shift() ?? next.rj45.shift() ?? next.sfp.shift()
+    if (i !== undefined) assign.set(c.id, i)
+  }
+  s.commit((p) => ({ ...p, conns: p.conns.map((c) => !assign.has(c.id) ? c : c.from === id ? { ...c, fromPort: assign.get(c.id) } : { ...c, toPort: assign.get(c.id) }) }))
+}
+
+/** Asigna puertos automáticamente a las conexiones que no tienen (proyectos antiguos). */
+export function ensurePorts(p: Project): Project {
+  let cur = p
+  for (const c of p.conns) {
+    if (c.cable === 'radio' || (c.fromPort !== undefined && c.toPort !== undefined)) continue
+    const A = cur.devices.find((d) => d.id === c.from), B = cur.devices.find((d) => d.id === c.to)
+    if (!A || !B) continue
+    const fp = c.fromPort ?? autoPort(cur, A, c.cable, c.id)
+    const withFrom = { ...cur, conns: cur.conns.map((x) => (x.id === c.id ? { ...x, fromPort: fp } : x)) }
+    const tp = c.toPort ?? autoPort(withFrom, B, c.cable, c.id)
+    cur = { ...withFrom, conns: withFrom.conns.map((x) => (x.id === c.id ? { ...x, toPort: tp } : x)) }
+  }
+  return cur
 }
 
 export function startDrag(id: string) {
@@ -160,4 +208,28 @@ export function removeSelected() {
 
 export function patchDevice(id: string, patch: Partial<Device>, record = true) {
   S().commit((p) => ({ ...p, devices: p.devices.map((d) => (d.id === id ? { ...d, ...patch } : d)) }), record)
+}
+
+/** Encuadra todo el proyecto. */
+export function centerAll() {
+  const s = S()
+  const p = s.project
+  const xs: number[] = [], zs: number[] = []
+  for (const d of p.devices) { const { pos } = placement(p, d); xs.push(pos[0]); zs.push(pos[2]) }
+  for (const w of p.walls) { xs.push(w.a[0], w.b[0]); zs.push(w.a[1], w.b[1]) }
+  if (!xs.length) { xs.push(0); zs.push(0) }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
+  s.set({ focus: { target: [(x0 + x1) / 2, 0, (z0 + z1) / 2], radius: Math.max(3, Math.hypot(x1 - x0, z1 - z0) / 2), n: (s.focus?.n ?? 0) + 1 } })
+}
+
+/** Lleva la cámara hasta un equipo y lo selecciona. */
+export function focusDevice(id: string) {
+  const s = S()
+  const p = s.project
+  const d = p.devices.find((v) => v.id === id)
+  if (!d) return
+  const t = typeOf(p, d.typeId)
+  const { pos } = placement(p, d)
+  const r = Math.max(1.5, Math.max(t.w, t.h, t.d) * 1.5)
+  s.set({ selected: id, focus: { target: [pos[0], pos[1] + t.h / 2, pos[2]], radius: r, n: (s.focus?.n ?? 0) + 1 } })
 }

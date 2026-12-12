@@ -182,3 +182,42 @@ export function CameraView({ d, t }: { d: Device; t: DeviceType }) {
     </group>
   )
 }
+
+/* ---------------- Enfoque de cámara (Centrar / ir a un equipo) ---------------- */
+
+export function FocusController() {
+  const focus = useStore((s) => s.focus)
+  const { camera, controls, size } = useThree()
+  const anim = useRef<{ n: number; t0: number; fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3; fromZ: number; toZ: number } | null>(null)
+  useFrame(({ clock }) => {
+    const ctl = controls as unknown as { target: THREE.Vector3; update: () => void } | null
+    if (!ctl || !focus) return
+    if (!anim.current || anim.current.n !== focus.n) {
+      const toT = new THREE.Vector3(...focus.target)
+      const ortho = (camera as THREE.OrthographicCamera).isOrthographicCamera
+      let toP: THREE.Vector3, toZ = 1
+      if (ortho) {
+        toP = new THREE.Vector3(toT.x, camera.position.y, toT.z + 0.001)
+        toZ = Math.min(400, Math.max(2, Math.min(size.width, size.height) / (focus.radius * 2.4)))
+      } else {
+        const dir = camera.position.clone().sub(ctl.target).normalize()
+        toP = toT.clone().add(dir.multiplyScalar(Math.min(600, Math.max(2.5, focus.radius * 2.6))))
+      }
+      anim.current = { n: focus.n, t0: clock.elapsedTime, fromT: ctl.target.clone(), toT, fromP: camera.position.clone(), toP, fromZ: (camera as THREE.OrthographicCamera).zoom ?? 1, toZ }
+    }
+    const a = anim.current
+    const k = Math.min(1, (clock.elapsedTime - a.t0) / 0.5)
+    if (k >= 1 && a.t0 < 0) return
+    const e = 1 - (1 - k) ** 3
+    ctl.target.lerpVectors(a.fromT, a.toT, e)
+    camera.position.lerpVectors(a.fromP, a.toP, e)
+    if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+      const oc = camera as THREE.OrthographicCamera
+      oc.zoom = a.fromZ + (a.toZ - a.fromZ) * e
+      oc.updateProjectionMatrix()
+    }
+    ctl.update()
+    if (k >= 1) a.t0 = -1
+  })
+  return null
+}

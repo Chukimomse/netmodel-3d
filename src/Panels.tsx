@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { patchDevice, removeSelected, rotateSelected } from './actions'
+import { centerAll, ensurePorts, focusDevice, patchDevice, removeSelected, reorderPorts, rotateSelected } from './actions'
+import { autoPort, portsOf, recommend, usedPorts } from './ports'
 import { CABLES, KIND_ABBR, KIND_COLOR, KIND_LABEL } from './catalog'
 import { allTypes, anchor, connLength, deg, deviceById, fmtM, placement, rad, typeOf, wallLen, wallsCrossed } from './geometry'
 import { sampleProject } from './sample'
@@ -43,15 +44,16 @@ export function TopBar({ onSave, onOpen }: { onSave: () => void; onOpen: () => v
         <button className={view === '3d' ? 'on' : ''} onClick={() => set({ view: '3d' })}>Vista 3D</button>
       </div>
       <div className="grp">
+        <button onClick={centerAll} title="Encuadrar todos los equipos (tecla F)">Centrar</button>
         <button onClick={undo} disabled={!canUndo} title="Deshacer (Ctrl+Z)">↶</button>
         <button onClick={redo} disabled={!canRedo} title="Rehacer (Ctrl+Y)">↷</button>
       </div>
       <div className="grp wrap">
-        {T('labels', 'Etiquetas')}{T('cables', 'Cables')}{T('coverage', 'Cobertura Wi‑Fi')}{show.coverage && T('pulse', 'Pulso')}{show.coverage && T('rays', 'Rayos')}{T('cones', 'Visión cámaras')}{T('glass', 'Muros translúcidos')}
+        {T('labels', 'Etiquetas')}{T('cables', 'Cables')}{T('coverage', 'Cobertura Wi‑Fi')}{show.coverage && T('pulse', 'Pulso')}{show.coverage && T('rays', 'Rayos')}{T('cones', 'Visión cámaras')}{T('floor', 'Piso')}{T('ceiling', 'Techo')}{T('glass', 'Muros translúcidos')}
       </div>
       <div className="grp end">
-        <button onClick={() => { commit(() => ({ ...sampleProject(), walls: [], devices: [], conns: [], name: 'Proyecto nuevo', customTypes: useStore.getState().project.customTypes })); set({ selected: null }) }}>Nuevo</button>
-        <button onClick={() => { commit(() => sampleProject()); set({ selected: null }) }}>Ejemplo</button>
+        <button onClick={() => { commit(() => ({ ...sampleProject(), walls: [], devices: [], conns: [], name: 'Proyecto nuevo', customTypes: useStore.getState().project.customTypes, buildings: [], ground: undefined })); set({ selected: null }) }}>Nuevo</button>
+        <button onClick={() => { commit(() => ensurePorts(sampleProject())); set({ selected: null }); setTimeout(centerAll, 50) }}>Ejemplo</button>
         <button onClick={onOpen}>Abrir</button>
         <button className="pri" onClick={onSave}>Guardar</button>
       </div>
@@ -67,6 +69,7 @@ export function LeftPanel() {
   const route = useStore((s) => s.route)
   const project = useStore((s) => s.project)
   const snapStep = useStore((s) => s.snapStep)
+  const manualPorts = useStore((s) => s.manualPorts)
   const wallHeight = useStore((s) => s.wallHeight)
   const set = useStore.getState().set
   const tb = (t: 'select' | 'wall' | 'connect', l: string, k: string) => (
@@ -108,6 +111,8 @@ export function LeftPanel() {
               <option value="recta">Directa</option>
             </select>
           </label>
+          <label className="fld chk"><input type="checkbox" checked={manualPorts} onChange={(e) => set({ manualPorts: e.target.checked })} /><span>Elegir puertos a mano</span></label>
+          <p className="hint">{manualPorts ? 'Al hacer clic en un equipo eliges el puerto.' : 'Los puertos se asignan solos: el primer puerto libre adecuado (SFP para fibra, RJ45 para cobre).'}</p>
           <p className="hint">{CABLES[cable].note}</p>
         </div>
       )}
@@ -121,7 +126,30 @@ export function LeftPanel() {
           </button>
         ))}
       </div>
+      <DeviceList p={project} />
     </aside>
+  )
+}
+
+function DeviceList({ p }: { p: Project }) {
+  const [q, setQ] = useState('')
+  const selected = useStore((s) => s.selected)
+  const list = p.devices.filter((d) => !q || d.name.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <div className="devlist">
+      <h3>En el proyecto ({p.devices.length})</h3>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar equipo…" aria-label="Buscar equipo" />
+      <div className="dl">
+        {list.map((d) => {
+          const t = typeOf(p, d.typeId)
+          return (
+            <button key={d.id} className={'item' + (selected === d.id ? ' on' : '')} onClick={() => focusDevice(d.id)} title="Ir al equipo">
+              <b style={{ background: KIND_COLOR[t.kind] }}>{KIND_ABBR[t.kind]}</b><span>{d.name}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -172,6 +200,15 @@ function DeviceProps({ d, p }: { d: Device; p: Project }) {
           {d.rackId && <NumField label="Posición U" value={d.u ?? 1} step={1} onChange={(u) => up({ u: Math.max(1, Math.round(u)) })} />}
         </div>
       )}
+      {d.rackId && t.kind !== 'shelf' && (
+        <label className="fld"><span>Montaje</span>
+          <select value={d.mount ?? 'bandeja'} onChange={(e) => up({ mount: e.target.value as 'bandeja' | 'tornillos' })}>
+            <option value="bandeja">Sobre bandeja</option>
+            <option value="tornillos">Atornillado a los rieles</option>
+          </select>
+        </label>
+      )}
+      <PortGrid d={d} p={p} />
       {!d.rackId && (
         <>
           <div className="row3">
@@ -246,11 +283,26 @@ function WallProps({ w }: { w: Wall }) {
   )
 }
 
+function PortSelect({ label, d, p, connId, value, onChange, cable }: { label: string; d: Device; p: Project; connId: string; value?: number; onChange: (v: number | undefined) => void; cable: CableKind }) {
+  const ports = portsOf(typeOf(p, d.typeId))
+  const used = usedPorts(p, d.id, connId)
+  if (!ports.length) return <p className="meta">{d.name}: sin puertos</p>
+  return (
+    <label className="fld"><span>{label}</span>
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? autoPort(p, d, cable, connId) : +e.target.value)}>
+        <option value="">Automático</option>
+        {ports.map((pt, i) => <option key={i} value={i} disabled={used.has(i)}>{pt.name}{pt.kind === 'sfp' ? ' (SFP)' : ''}{used.has(i) ? ' · ocupado' : ''}</option>)}
+      </select>
+    </label>
+  )
+}
+
 function ConnProps({ id, p }: { id: string; p: Project }) {
   const c = p.conns.find((x) => x.id === id)!
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
   const spec = CABLES[c.cable]
   const L = connLength(p, c)
+  const rec = recommend(p, c, L)
   const up = (patch: Partial<typeof c>) => useStore.getState().commit((pr) => ({ ...pr, conns: pr.conns.map((x) => (x.id === id ? { ...x, ...patch } : x)) }))
   let nlos = 0
   if (c.cable === 'radio' && A && B) {
@@ -272,6 +324,19 @@ function ConnProps({ id, p }: { id: string; p: Project }) {
             <option value="recta">Directa</option>
           </select>
         </label>
+      )}
+      {c.cable !== 'radio' && A && B && (
+        <div className="row2">
+          <PortSelect label={`Puerto en ${A.name}`} d={A} p={p} connId={c.id} value={c.fromPort} onChange={(v) => up({ fromPort: v })} cable={c.cable} />
+          <PortSelect label={`Puerto en ${B.name}`} d={B} p={p} connId={c.id} value={c.toPort} onChange={(v) => up({ toPort: v })} cable={c.cable} />
+        </div>
+      )}
+      {rec && (
+        <div className="recbox">
+          <b>Recomendación: {CABLES[rec.cable].name}</b>
+          <span>{rec.why}</span>
+          <button onClick={() => up({ cable: rec.cable })}>Aplicar</button>
+        </div>
       )}
       <div className={'big' + (L > spec.max ? ' warn' : '')}>{fmtM(L)}<small>{c.cable === 'radio' ? 'distancia del enlace' : 'cable con 10% de holgura'}</small></div>
       <p className="hint">{spec.note}</p>
@@ -328,6 +393,29 @@ function GroundProps() {
         <button onClick={() => ref.current?.click()} style={{ alignSelf: 'end' }}>Subir imagen de plano</button>
       </div>
       <input ref={ref} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+    </div>
+  )
+}
+
+function PortGrid({ d, p }: { d: Device; p: Project }) {
+  const ports = portsOf(typeOf(p, d.typeId))
+  if (ports.length < 2) return null
+  const used = usedPorts(p, d.id)
+  return (
+    <div className="ports">
+      <h3>Puertos ({used.size}/{ports.length} usados)</h3>
+      <div className="ppg">
+        {ports.map((pt, i) => {
+          const c = used.get(i)
+          const other = c ? deviceById(p, c.from === d.id ? c.to : c.from) : undefined
+          return (
+            <button key={i} className={pt.kind + (c ? ' used' : '')} style={c ? { background: CABLES[c.cable].color } : undefined}
+              title={c ? `${pt.name} → ${other?.name} (${CABLES[c.cable].name})` : `${pt.name} libre`}
+              onClick={() => c && useStore.getState().set({ selected: c.id })}>{pt.name}</button>
+          )
+        })}
+      </div>
+      <button onClick={() => reorderPorts(d.id)}>Ordenar puertos (cables cortos primero)</button>
     </div>
   )
 }
@@ -427,9 +515,10 @@ export function OpenModal({ onClose }: { onClose: () => void }) {
       p.customTypes ??= []
       p.buildings ??= []
       p.trayHeight ??= 3
-      useStore.getState().commit(() => p)
+      useStore.getState().commit(() => ensurePorts(p))
       useStore.getState().set({ selected: null })
       onClose()
+      setTimeout(centerAll, 50)
     } catch { setErr('Ese archivo no es un proyecto válido.') }
   }
   return (

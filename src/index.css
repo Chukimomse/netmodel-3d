@@ -107,3 +107,15 @@ kbd{font:11px system-ui;color:var(--mut);border:1px solid var(--line);border-rad
 .rotrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;align-items:end}
 .rotrow button{white-space:nowrap}
 .clbl{font-size:10px;padding:0 6px}
+.ports{display:grid;gap:6px}
+.ppg{display:flex;flex-wrap:wrap;gap:3px}
+.ppg button{min-height:26px;min-width:30px;padding:2px 5px;font-size:11px;border-radius:4px;background:#0b0f15}
+.ppg button.sfp{border-color:#64748b;border-style:dashed}
+.ppg button.used{color:#0b0f15;font-weight:700;border-color:transparent}
+.ppg button:disabled{opacity:.3}
+.portpick{transform:translate(-50%,calc(-100% - 12px));background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:8px;display:grid;gap:6px;width:270px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+.pph{display:flex;justify-content:space-between;gap:6px;font-size:12px}.pph span{color:var(--mut)}
+.recbox{background:#0f2a22;border:1px solid #166534;border-radius:8px;padding:8px 10px;display:grid;gap:4px;font-size:12.5px;color:#bbf7d0}
+.recbox button{justify-self:start}
+.devlist{margin-top:12px}.devlist input{margin-bottom:6px}
+.dl{display:grid;gap:3px;max-height:260px;overflow:auto}

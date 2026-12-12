@@ -77,7 +77,7 @@ export function heatColor(v: number): [number, number, number, number] {
   return [c[0], c[1], c[2], a]
 }
 
-export interface Heat { data: Uint8Array; dist: Uint8Array; nx: number; nz: number; x0: number; z0: number; w: number; d: number; distMax: number }
+export interface Heat { data: Uint8Array; nx: number; nz: number; x0: number; z0: number; w: number; d: number; distMax: number }
 
 /** Calcula el mapa de calor de todos los AP visibles (el mejor AP en cada celda). */
 export function computeHeat(p: Project, coarse = false): Heat | null {
@@ -91,29 +91,34 @@ export function computeHeat(p: Project, coarse = false): Heat | null {
     maxR = Math.max(maxR, a.R)
   }
   const w = x1 - x0, d = z1 - z0
-  const cell = Math.max(coarse ? 0.5 : 0.2, Math.max(w, d) / (coarse ? 160 : 360))
+  // celdas finas (≈10–15 cm) para que el mapa se vea nítido; más gruesas mientras se arrastra
+  const cell = Math.max(coarse ? 0.4 : 0.1, Math.max(w, d) / (coarse ? 200 : 650))
   const nx = Math.ceil(w / cell), nz = Math.ceil(d / cell)
   const data = new Uint8Array(nx * nz * 4)
-  const dist = new Uint8Array(nx * nz * 4)
   const distMax = maxR * 2.5
+  // por AP, solo los muros que están a su alcance
+  const near = aps.map((ap) => p.walls.filter((wl) => {
+    const r = ap.R * 2.5
+    return Math.min(wl.a[0], wl.b[0]) < ap.x + r && Math.max(wl.a[0], wl.b[0]) > ap.x - r && Math.min(wl.a[1], wl.b[1]) < ap.z + r && Math.max(wl.a[1], wl.b[1]) > ap.z - r
+  }))
   for (let j = 0; j < nz; j++) {
     const z = z1 - (j + 0.5) * cell
     for (let i = 0; i < nx; i++) {
       const x = x0 + (i + 0.5) * cell
-      let best = -Infinity, bd = 0
-      for (const ap of aps) {
+      let best = -Infinity
+      for (let k = 0; k < aps.length; k++) {
+        const ap = aps[k]
         const dd = Math.hypot(x - ap.x, z - ap.z)
         if (dd > ap.R * 2.5) continue
-        const v = rssi(ap, x, z, p.walls)
-        if (v > best) { best = v; bd = dd }
+        const v = rssi(ap, x, z, near[k])
+        if (v > best) best = v
       }
       const k = (j * nx + i) * 4
       const c = heatColor(best)
       data[k] = c[0]; data[k + 1] = c[1]; data[k + 2] = c[2]; data[k + 3] = c[3]
-      dist[k] = Math.min(255, (bd / distMax) * 255)
     }
   }
-  return { data, dist, nx, nz, x0, z0: z1 - nz * cell, w: nx * cell, d: nz * cell, distMax }
+  return { data, nx, nz, x0, z0: z1 - nz * cell, w: nx * cell, d: nz * cell, distMax }
 }
 
 export function quality(v: number) {

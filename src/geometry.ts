@@ -1,4 +1,5 @@
 import { CATALOG, U } from './catalog'
+import { portPoint } from './ports'
 import type { Conn, Device, DeviceType, Project, Vec2, Vec3 } from './types'
 
 export const GRID = 0.25
@@ -47,13 +48,42 @@ function sameRack(a: Device, b: Device) {
   return (ra && ra === rb) || ra === b.id || rb === a.id
 }
 
+function rackSide(p: Project, rack: Device, y: number): Vec3 {
+  const rt = typeOf(p, rack.typeId)
+  const lx = rt.w / 2 - 0.045, lz = rt.d / 2 - 0.06
+  const s = Math.sin(rack.rotY), c = Math.cos(rack.rotY)
+  return [rack.pos[0] + lx * c + lz * s, y, rack.pos[2] - lx * s + lz * c]
+}
+
+/**
+ * Recorrido del cable desde el puerto de origen al de destino.
+ * Dentro del mismo rack va por el organizador lateral; si no, sale del puerto, sube por el
+ * lateral del rack (si está en uno) hasta la bandeja del techo, recorre en L y baja.
+ */
 export function connPoints(p: Project, c: Conn): Vec3[] {
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
   if (!A || !B) return []
-  const a = anchor(p, A), b = anchor(p, B)
-  if (c.cable === 'radio' || c.route === 'recta' || sameRack(A, B)) return [a, b]
-  const t = Math.max(p.trayHeight, a[1], b[1])
-  return [a, [a[0], t, a[2]], [b[0], t, a[2]], [b[0], t, b[2]], b]
+  const a = portPoint(p, A, c.fromPort), b = portPoint(p, B, c.toPort)
+  if (c.cable === 'radio' || c.route === 'recta') return [a, b]
+  const fa = portPoint(p, A, c.fromPort, 0.08), fb = portPoint(p, B, c.toPort, 0.08)
+  const rA = A.rackId ? deviceById(p, A.rackId) : undefined
+  const rB = B.rackId ? deviceById(p, B.rackId) : undefined
+  if (rA && rA === rB) return [a, fa, rackSide(p, rA, fa[1]), rackSide(p, rA, fb[1]), fb, b]
+  const t = p.trayHeight
+  const chain = (pt: Vec3, f: Vec3, r?: Device): Vec3[] => {
+    const out: Vec3[] = [pt, f]
+    if (r) {
+      const top = r.pos[1] + typeOf(p, r.typeId).h + 0.05
+      out.push(rackSide(p, r, f[1]), rackSide(p, r, top))
+    }
+    const last = out[out.length - 1]
+    out.push([last[0], Math.max(t, last[1]), last[2]])
+    return out
+  }
+  const ca = chain(a, fa, rA), cb = chain(b, fb, rB).reverse()
+  const ea = ca[ca.length - 1], eb = cb[0]
+  const ty = Math.max(ea[1], eb[1])
+  return [...ca.slice(0, -1), [ea[0], ty, ea[2]], [eb[0], ty, ea[2]], [eb[0], ty, eb[2]], ...cb.slice(1)]
 }
 
 export function pathLen(pts: Vec3[]) {
@@ -70,7 +100,7 @@ export function connLength(p: Project, c: Conn) {
   const L = pathLen(pts)
   if (c.cable === 'radio') return L
   const A = deviceById(p, c.from), B = deviceById(p, c.to)
-  if (A && B && sameRack(A, B)) return L + 0.5
+  if (A && B && sameRack(A, B)) return L + 0.3
   return L * 1.1
 }
 
