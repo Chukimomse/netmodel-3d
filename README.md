@@ -13,6 +13,9 @@ npm run dev      # abre http://localhost:5173
 npm run build    # genera dist/index.html (un solo archivo autocontenido)
 ```
 
+## Escáner con el celular (prototipo)
+La carpeta [`scanner/`](scanner/README.md) tiene un prototipo aparte: el celular envía cámara y giroscopio a la PC, que dibuja una nube de puntos y un mapa de obstáculos tipo LiDAR del escritorio. Se ejecuta con `cd scanner && npm install && npm start`.
+
 ## Funciones
 - Muros en planta 2D que se levantan en 3D, con material (atenuación Wi‑Fi en dB)
 - Muros con imán estilo draw.io: paso configurable, extremos, bordes de muro, guías de alineación y 0/45/90°; extremos editables arrastrando

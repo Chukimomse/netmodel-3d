@@ -1,0 +1,18 @@
+{
+  "name": "escaner-lidar-celular",
+  "version": "1.0.0",
+  "description": "Prototipo: el celular envía cámara y giroscopio a la PC, que dibuja una nube de puntos y obstáculos tipo LiDAR",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.5.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.2"
+  },
+  "type": "module",
+  "private": true
+}
