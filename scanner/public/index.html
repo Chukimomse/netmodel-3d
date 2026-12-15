@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escáner</title>
+<script>
+  // En el celular abre la página de captura; en la PC, el visor.
+  const mobile = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
+  location.replace(mobile ? 'phone.html' : 'viewer.html');
+</script>
