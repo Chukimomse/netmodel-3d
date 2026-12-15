@@ -1,5 +1,7 @@
 // Celular: captura la cámara y la orientación y las envía a la PC.
 // Formato de cada mensaje binario: [uint32 largo cabecera][cabecera JSON][JPEG]
+import { cameraToWorld, viewPitch } from './fusion.js';
+
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const canvas = document.createElement('canvas');
@@ -151,6 +153,13 @@ function loop(now) {
     drawRing();
   }
   const o = orient;
+  // Aviso si el celular está muy horizontal: la regla (mesa o piso) tiene que verse.
+  if (o) {
+    const pitch = viewPitch(cameraToWorld({ ...o, screen: screenAngle() }));
+    const warn = running && pitch > -10;
+    $('tilt').hidden = !warn;
+    if (warn) $('tilt').textContent = pitch > 5 ? 'Estás mirando hacia arriba: inclina el celular hacia abajo' : 'Inclina el celular un poco más hacia abajo (unos 20 a 30°)';
+  }
   $('stats').textContent = o
     ? `rumbo ${o.alpha.toFixed(0)}° · inclinación ${o.beta.toFixed(0)}° · enviados ${sent}${viewerStats ? ' · ' + viewerStats : ''}`
     : 'Sin datos del giroscopio todavía';

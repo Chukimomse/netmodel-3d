@@ -131,34 +131,71 @@ export function backProject(depth, w, h, M, { fovLong = 69, stride = 2, rgb = nu
   return { points: pts, colors: cols };
 }
 
-/** Nube acumulada en vóxeles: cada celda guarda el promedio de sus puntos. */
+/**
+ * Nube acumulada en vóxeles: cada celda guarda el promedio de sus puntos.
+ * Las celdas lejanas son más grandes (el modelo es menos preciso a lo lejos) y
+ * las que se vieron una sola vez se borran después de unos fotogramas: son
+ * casi siempre ruido, y si se quedaran llenarían la memoria.
+ */
 export class VoxelCloud {
   constructor(size = 0.015, maxVoxels = 400000) {
     this.size = size;
     this.maxVoxels = maxVoxels;
     this.map = new Map();
     this.version = 0;
+    this.frame = 0;
+    this.full = false;
   }
   clear() {
     this.map.clear();
     this.version++;
+    this.frame = 0;
+    this.full = false;
   }
   key(x, y, z) {
-    const s = this.size;
-    return `${Math.floor(x / s)},${Math.floor(y / s)},${Math.floor(z / s)}`;
+    const r = Math.hypot(x, z);
+    const lvl = r < 1.5 ? 1 : r < 3 ? 2 : 4;
+    const s = this.size * lvl;
+    return `${lvl}:${Math.floor(x / s)},${Math.floor(y / s)},${Math.floor(z / s)}`;
   }
   add(points, colors) {
+    this.frame++;
+    if (this.map.size > this.maxVoxels * 0.85) this.prune(3);
+    else if (this.frame % 5 === 0) this.prune(10);
+    this.full = false;
     for (let i = 0, j = 0; i < points.length; i += 3, j += 3) {
       const k = this.key(points[i], points[i + 1], points[i + 2]);
       let c = this.map.get(k);
       if (!c) {
-        if (this.map.size >= this.maxVoxels) continue;
-        c = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, n: 0 };
+        if (this.map.size >= this.maxVoxels) { this.full = true; continue; }
+        c = { x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, n: 0, f: this.frame };
         this.map.set(k, c);
       }
       c.x += points[i]; c.y += points[i + 1]; c.z += points[i + 2];
       c.r += colors[j]; c.g += colors[j + 1]; c.b += colors[j + 2];
       c.n++;
+    }
+    this.version++;
+  }
+  /** Borra las celdas vistas una sola vez hace más de `age` fotogramas. */
+  prune(age) {
+    const limit = this.frame - age;
+    for (const [k, c] of this.map) if (c.n < 2 && c.f < limit) this.map.delete(k);
+  }
+  /** Multiplica toda la nube por k (corregir la escala). */
+  rescale(k) {
+    const old = [...this.map.values()];
+    this.map.clear();
+    for (const c of old) {
+      const x = (c.x / c.n) * k, y = (c.y / c.n) * k, z = (c.z / c.n) * k;
+      const key = this.key(x, y, z);
+      const d = this.map.get(key);
+      if (d) {
+        d.x += x * c.n; d.y += y * c.n; d.z += z * c.n;
+        d.r += c.r; d.g += c.g; d.b += c.b; d.n += c.n;
+      } else {
+        this.map.set(key, { x: x * c.n, y: y * c.n, z: z * c.n, r: c.r, g: c.g, b: c.b, n: c.n, f: c.f });
+      }
     }
     this.version++;
   }
@@ -173,34 +210,62 @@ export class VoxelCloud {
   }
 }
 
-/** Busca la altura de la superficie horizontal dominante (el escritorio) bajo el celular. */
-export function findSurfaceHeight(pts, { bin = 0.01, minDrop = 0.1, maxDrop = 1.6, minPoints = 60 } = {}) {
+/**
+ * Busca planos horizontales (mesa, piso, techo): alturas donde se juntan
+ * muchos puntos y destacan sobre su entorno. Devuelve [{ y, count }].
+ */
+export function findHorizontalPlanes(pts, { bin = 0.01, minY = -2.5, maxY = 2.5, minPoints = 60 } = {}) {
   const hist = new Map();
   for (const p of pts) {
-    if (p.y > -minDrop || p.y < -maxDrop) continue;
+    if (p.y < minY || p.y > maxY) continue;
     const k = Math.round(p.y / bin);
     hist.set(k, (hist.get(k) || 0) + 1);
   }
-  // Suaviza con los bins vecinos y se queda con la superficie MÁS ALTA que
-  // destaque claramente (el escritorio, no el piso que hay debajo).
   const smooth = new Map();
   let maxCount = 0;
   for (const [k, c] of hist) {
-    const s = c + 0.5 * ((hist.get(k - 1) || 0) + (hist.get(k + 1) || 0));
-    smooth.set(k, s);
-    maxCount = Math.max(maxCount, s);
+    const v = c + 0.5 * ((hist.get(k - 1) || 0) + (hist.get(k + 1) || 0));
+    smooth.set(k, v);
+    maxCount = Math.max(maxCount, v);
   }
-  let best = null;
-  for (const [k, s] of smooth) {
-    if (s < Math.max(minPoints, maxCount * 0.03)) continue;
+  const planes = [];
+  for (const [k, v] of smooth) {
+    if (v < Math.max(minPoints, maxCount * 0.03)) continue;
     // debe ser un máximo local y destacar sobre su entorno (paredes, objetos)
-    if (s < (smooth.get(k - 1) || 0) || s < (smooth.get(k + 1) || 0)) continue;
+    if (v < (smooth.get(k - 1) || 0) || v < (smooth.get(k + 1) || 0)) continue;
     let bg = 0;
     for (const dk of [-6, -5, -4, -3, 3, 4, 5, 6]) bg += smooth.get(k + dk) || 0;
-    if (s < 4 * (bg / 8)) continue;
-    if (best == null || k > best) best = k;
+    if (v < 4 * (bg / 8)) continue;
+    planes.push({ y: k * bin, count: v });
   }
-  return best == null ? null : best * bin;
+  return planes.sort((p, q) => p.y - q.y);
+}
+
+/**
+ * Altura de la superficie de referencia bajo el celular.
+ * pick 'highest': la mesa (el plano más alto bajo el celular, no el piso).
+ * pick 'lowest': el piso.
+ */
+export function findSurfaceHeight(pts, { minDrop = 0.1, maxDrop = 1.6, pick = 'highest', ...rest } = {}) {
+  const planes = findHorizontalPlanes(pts, { minY: -maxDrop, maxY: -minDrop, ...rest });
+  if (!planes.length) return null;
+  return pick === 'lowest' ? planes[0].y : planes[planes.length - 1].y;
+}
+
+/**
+ * Techo: el plano horizontal con más puntos por encima del celular. Si el
+ * modelo lo ve muy disperso para formar un plano, usa la altura hasta la que
+ * llegan las paredes (percentil 99.5 de los puntos de arriba).
+ */
+export function findCeilingHeight(pts, { minRise = 0.3, maxRise = 2.5 } = {}) {
+  // bins más anchos: el techo está lejos y el modelo lo ve más disperso
+  const planes = findHorizontalPlanes(pts, { bin: 0.04, minY: minRise, maxY: maxRise, minPoints: 150 });
+  if (planes.length) return planes.reduce((a, b) => (b.count > a.count ? b : a)).y;
+  const ys = [];
+  for (const p of pts) if (p.y > minRise && p.y < maxRise) ys.push(p.y);
+  if (ys.length < 300) return null;
+  ys.sort((a, b) => a - b);
+  return ys[Math.floor(ys.length * 0.995)];
 }
 
 /**
@@ -397,6 +462,20 @@ export function calibrateWithPlane(raw, w, h, M, { fovLong = 69, drop = 0.4, far
  *  - null: no hay referencia fiable y el fotograma se omite.
  */
 export function metricFromModel(raw, w, h, M, { cloudPts = [], fovLong = 69, drop = 0.4, far = 3.0 } = {}) {
+  const r = metricFromModelUnchecked(raw, w, h, M, { cloudPts, fovLong, drop, far });
+  if (!r) return null;
+  // Control: si casi todo quedó "pegado" al celular o casi nada es válido, la
+  // escala colapsó (por ejemplo, tomó el piso como si fuera la mesa).
+  let valid = 0, close = 0;
+  for (let i = 0; i < r.depth.length; i += 7) {
+    const z = r.depth[i];
+    if (z > 0) { valid++; if (z < drop * 0.6) close++; }
+  }
+  if (valid < r.depth.length / 7 * 0.3 || close > valid * 0.6) return null;
+  return r;
+}
+
+function metricFromModelUnchecked(raw, w, h, M, { cloudPts, fovLong, drop, far }) {
   const span = rangeOf(raw);
   let cloudFit = null;
   if (cloudPts.length > 500) {

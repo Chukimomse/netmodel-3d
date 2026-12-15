@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   cameraToWorld, viewYaw, viewPitch, toMetricDepth, backProject, metricFromModel,
-  VoxelCloud, findSurfaceHeight, detectObstacles,
+  VoxelCloud, findSurfaceHeight, findCeilingHeight, detectObstacles,
 } from './fusion.js';
-import { renderDemoFrame, demoOrientation } from './demo.js';
+import { renderDemoFrame, demoOrientation, DEMO_FLOOR_DROP, DEMO_DESK_DROP } from './demo.js';
 
 const $ = (id) => document.getElementById(id);
 const MODEL_ID = 'onnx-community/depth-anything-v2-small';
@@ -26,6 +26,21 @@ bindSlider('fov', (v) => v + '°');
 bindSlider('minHeight', (v) => Math.round(v * 100) + ' cm');
 bindSlider('radarRange', (v) => v.toFixed(1) + ' m');
 $('colorMode').addEventListener('change', () => (cloudDirty = true));
+
+// Regla: la mesa (escritorio) o el piso (habitación). Cada una trae su altura y alcance típicos.
+// En la habitación el modelo es menos preciso (todo está más lejos): se ignoran bultos de menos de 12 cm.
+const REF_DEFAULTS = { mesa: { drop: 0.4, far: 2.5, range: 1.5, minH: 0.03 }, piso: { drop: 1.1, far: 5, range: 4, minH: 0.12 } };
+function refMode() { return $('calib').value === 'piso' ? 'piso' : 'mesa'; }
+function setSlider(id, v) { $(id).value = v; $(id).dispatchEvent(new Event('input')); }
+$('calib').addEventListener('change', () => {
+  const d = REF_DEFAULTS[refMode()];
+  $('dropLabel').textContent = refMode() === 'piso' ? 'Celular sobre el piso' : 'Celular sobre la mesa';
+  setSlider('drop', d.drop);
+  setSlider('far', d.far);
+  setSlider('radarRange', d.range);
+  setSlider('minHeight', d.minH);
+  clearScan();
+});
 
 // ---------------------------------------------------------------- estado
 const cloud = new VoxelCloud(0.015);
@@ -155,21 +170,75 @@ function scheduleAnalysis() {
 
 function analyze() {
   const pts = cloud.points(2);
-  const surfaceY = findSurfaceHeight(pts);
+  const mode = refMode();
+  const surfaceY = mode === 'piso'
+    ? findSurfaceHeight(pts, { minDrop: 0.4, maxDrop: 2.2, pick: 'lowest' })
+    : findSurfaceHeight(pts);
   let obstacles = [], grid2d = new Map();
   if (surfaceY != null) {
-    ({ obstacles, grid: grid2d } = detectObstacles(pts, surfaceY, { minHeight: settings.minHeight, maxRange: settings.radarRange }));
+    ({ obstacles, grid: grid2d } = detectObstacles(pts, surfaceY, {
+      minHeight: settings.minHeight,
+      maxHeight: mode === 'piso' ? 2.2 : 1.2,
+      maxRange: settings.radarRange,
+      minCells: mode === 'piso' ? 12 : 6,
+    }));
   }
-  analysis = { pts, surfaceY, obstacles, grid: grid2d };
+  analysis = { pts, surfaceY, obstacles, grid: grid2d, mode };
+  checkScale(pts, surfaceY, mode);
   cloudDirty = true;
   renderObstacleList();
+}
+
+/**
+ * Control de escala con medidas conocidas: un cuarto mide unos 2.5 m de piso
+ * a techo y un escritorio unos 75 cm del piso. Si lo medido se aleja mucho,
+ * la regla está mal (por ejemplo, el piso tomado como mesa) y se ofrece corregir.
+ */
+let scaleFix = null;
+function checkScale(pts, surfaceY, mode) {
+  const box = $('scaleCheck');
+  scaleFix = null;
+  if (surfaceY == null) { box.style.display = 'none'; return; }
+  let msg = '', factor = null;
+  if (mode === 'piso') {
+    const ceil = findCeilingHeight(pts);
+    if (ceil != null) {
+      const room = ceil - surfaceY;
+      msg = `Altura del cuarto medida: ${room.toFixed(2)} m`;
+      if (room < 1.8 || room > 3.4) factor = 2.5 / room;
+    }
+  } else {
+    const floorY = findSurfaceHeight(pts, { minDrop: -surfaceY + 0.3, maxDrop: 2.5, pick: 'lowest' });
+    if (floorY != null) {
+      const desk = surfaceY - floorY;
+      msg = `Mesa a ${Math.round(desk * 100)} cm del piso`;
+      if (desk < 0.55 || desk > 0.95) factor = 0.75 / desk;
+    }
+  }
+  if (!msg) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  if (factor) {
+    scaleFix = factor;
+    const what = mode === 'piso' ? 'un techo a 2.5 m' : 'una mesa de 75 cm';
+    box.innerHTML = `<span class="pill bad">escala dudosa</span> ${msg}. Si esperabas ${what}, todo está ${factor > 1 ? 'achicado' : 'agrandado'} ×${factor.toFixed(2)}. <button id="applyFix">Corregir escala</button>`;
+    $('applyFix').onclick = applyScaleFix;
+  } else {
+    box.innerHTML = `<span class="pill ok">escala OK</span> ${msg}`;
+  }
+}
+
+function applyScaleFix() {
+  if (!scaleFix) return;
+  cloud.rescale(scaleFix);
+  setSlider('drop', Math.min(1.8, settings.drop * scaleFix));
+  analyze();
 }
 
 function renderObstacleList() {
   const ul = $('obstacles');
   const { obstacles, surfaceY } = analysis;
   if (surfaceY == null) {
-    ul.innerHTML = '<li style="color:var(--mut)">Buscando la superficie del escritorio…</li>';
+    ul.innerHTML = `<li style="color:var(--mut)">Buscando ${analysis.mode === 'piso' ? 'el piso' : 'la superficie del escritorio'}… Inclina el celular hacia abajo.</li>`;
     return;
   }
   if (!obstacles.length) {
@@ -182,7 +251,7 @@ function renderObstacleList() {
       const cxm = (o.x0 + o.x1) / 2, czm = (o.z0 + o.z1) / 2;
       const deg = Math.round(((Math.atan2(-cxm, -czm) * 180) / Math.PI + 360) % 360);
       const side = deg < 15 || deg > 345 ? 'al frente' : deg > 165 && deg < 195 ? 'detrás' : deg < 180 ? `${deg}° a la izquierda` : `${360 - deg}° a la derecha`;
-      const tag = o.kind === 'mesa' ? 'sobre la mesa' : 'pared o mueble';
+      const tag = analysis.mode === 'piso' ? 'en el piso' : o.kind === 'mesa' ? 'sobre la mesa' : 'pared o mueble';
       return `<li><b>#${o.id}</b> <span style="color:var(--mut)">${tag}</span> · ${cm(o.x1 - o.x0)} × ${cm(o.z1 - o.z0)} cm, alto ${cm(o.top)} cm · a ${o.near.toFixed(2)} m, ${side}</li>`;
     })
     .join('');
@@ -322,7 +391,7 @@ async function estimateDepth(rgbaCanvas) {
  */
 function depthFromModel(raw, w, h, orient) {
   if (alpha0 == null) alpha0 = orient.alpha;
-  if ($('calib').value === 'plane') {
+  if ($('calib').value !== 'range') {
     const M = cameraToWorld(orient, alpha0);
     const r = metricFromModel(raw, w, h, M, { cloudPts: cloud.points(2), fovLong: settings.fov, drop: settings.drop, far: settings.far });
     return r ? { depth: r.depth, how: r.how } : null;
@@ -343,14 +412,25 @@ function drawPreview(rgba, depth, w, h) {
   const a = $('prevRgb'), b = $('prevDepth');
   a.width = b.width = w; a.height = b.height = h;
   a.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+  // Colores según el rango de ESTE fotograma, para ver el degradado del modelo
+  // (amarillo = cerca, violeta = lejos). Si sale de un solo color, la IA no
+  // está distinguiendo distancias.
+  const vals = [];
+  for (let i = 0; i < w * h; i += 5) if (depth[i] > 0) vals.push(depth[i]);
+  vals.sort((x, y) => x - y);
+  const lo = vals[Math.floor(vals.length * 0.02)] || 0, hi = vals[Math.floor(vals.length * 0.98)] || 1;
   const img = new ImageData(w, h);
-  const far = settings.far, near = settings.near;
   for (let i = 0; i < w * h; i++) {
-    const t = depth[i] > 0 ? 1 - Math.min(1, Math.max(0, (depth[i] - near) / (far - near))) : 0;
-    img.data[i * 4] = 255 * t; img.data[i * 4 + 1] = 120 * t; img.data[i * 4 + 2] = 255 * (1 - t) * (depth[i] > 0);
+    const d = depth[i];
+    const t = d > 0 ? 1 - Math.min(1, Math.max(0, (d - lo) / Math.max(1e-6, hi - lo))) : -1;
+    if (t < 0) { img.data[i * 4 + 3] = 255; continue; }
+    img.data[i * 4] = 60 + 195 * t; img.data[i * 4 + 1] = 30 + 190 * t * t; img.data[i * 4 + 2] = 140 * (1 - t) + 40;
     img.data[i * 4 + 3] = 255;
   }
   b.getContext('2d').putImageData(img, 0, 0);
+  $('depthRange').textContent = vals.length
+    ? `Profundidad de este fotograma: de ${lo.toFixed(2)} m (amarillo) a ${hi.toFixed(2)} m (violeta)`
+    : 'Este fotograma no tiene profundidad válida';
 }
 
 function integrate(orient, depth, rgba, w, h, how = '') {
@@ -364,9 +444,9 @@ function integrate(orient, depth, rgba, w, h, how = '') {
   const half = (settings.fov * 0.75) / 2;
   for (let d = -half; d <= half; d += 5) coverage[Math.floor((((yaw + d) % 360) + 360) % 360 / 10)] = 1;
   frames++;
-  if (how === 'mesa') calibrated++;
+  if (how === 'mesa') calibrated++; // "mesa" = calibrado con la regla (mesa o piso)
   drawPreview(rgba, depth, w, h);
-  $('frameInfo').textContent = `Fotogramas: ${frames} · puntos: ${cloud.map.size.toLocaleString()} · rumbo ${yaw.toFixed(0)}° · inclinación ${pitch.toFixed(0)}° · ${lastMs.toFixed(0)} ms/fotograma · escala: ${how || 'exacta'} (${calibrated}/${frames} con la mesa, ${skipped} omitidos)`;
+  $('frameInfo').textContent = `Fotogramas: ${frames} · puntos: ${cloud.map.size.toLocaleString()} · rumbo ${yaw.toFixed(0)}° · inclinación ${pitch.toFixed(0)}° · ${lastMs.toFixed(0)} ms/fotograma · escala: ${how === 'mesa' ? 'regla' : how || 'exacta'} (${calibrated}/${frames} con la regla, ${skipped} omitidos)${cloud.full ? ' · ⚠ memoria llena: borra el escaneo' : ''}`;
   scheduleAnalysis();
 }
 
@@ -469,14 +549,16 @@ async function showConnectInfo() {
 let demoRunning = false;
 $('demo').onclick = async () => {
   if (demoRunning) { demoRunning = false; return; }
+  const mode = refMode();
+  if ($('calib').value !== 'range') setSlider('drop', mode === 'piso' ? DEMO_FLOOR_DROP : DEMO_DESK_DROP);
   clearScan();
   alpha0 = 0; // en el ejemplo, "frente" es el monitor
   demoRunning = true;
   $('demo').textContent = 'Detener ejemplo';
-  const total = 90;
+  const total = mode === 'piso' ? 120 : 90;
   for (let k = 0; k < total && demoRunning; k++) {
     const t0 = performance.now();
-    const orient = demoOrientation(k, total);
+    const orient = demoOrientation(k, total, mode);
     const { depth: truth, rgba, w, h } = renderDemoFrame(orient, { fovLong: settings.fov });
     // Simula lo que entrega Depth Anything: profundidad inversa con escala y
     // desplazamiento distintos en cada fotograma, más algo de ruido.

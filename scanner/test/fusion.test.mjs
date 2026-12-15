@@ -116,3 +116,34 @@ test('flujo completo simulando el modelo (escala distinta en cada fotograma)', a
   assert.ok(at(-0.46, -0.54), 'taza');
   assert.ok(tableTop.every((o) => o.near > 0.3), 'sin obstáculos fantasma pegados al celular');
 });
+
+test('sala con el piso como regla: escala correcta, techo y sin llenar la memoria', async () => {
+  const { metricFromModel, findCeilingHeight } = await import('../public/fusion.js');
+  const { DEMO_FLOOR_DROP } = await import('../public/demo.js');
+  const cloud = new VoxelCloud(0.015, 60000); // tope bajo a propósito
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const total = 120;
+  let used = 0;
+  for (let k = 0; k < total; k++) {
+    const o = demoOrientation(k, total, 'piso');
+    const { depth: truth, rgba, w, h } = renderDemoFrame(o);
+    const a = 2 + rnd() * 3, b = rnd();
+    const raw = truth.map((z) => (z > 0 ? a / z : 0) + b + (rnd() - 0.5) * 0.04 * a);
+    const M = cameraToWorld(o);
+    const r = metricFromModel(raw, w, h, M, { cloudPts: cloud.points(2), drop: DEMO_FLOOR_DROP, far: 4 });
+    if (!r) continue;
+    used++;
+    const { points, colors } = backProject(r.depth, w, h, M, { rgb: rgba, maxRange: 4 });
+    cloud.add(points, colors);
+  }
+  const pts = cloud.points(2);
+  const floor = findSurfaceHeight(pts, { minDrop: 0.5, maxDrop: 2.2, pick: 'lowest' });
+  const ceil = findCeilingHeight(pts);
+  console.log('usados', used, 'vóxeles', cloud.map.size, 'piso', floor, 'techo', ceil);
+  assert.ok(Math.abs(floor - -1.15) < 0.04, `piso ${floor}`);
+  assert.ok(ceil != null && Math.abs(ceil - floor - 2.5) < 0.2, `altura del cuarto ${ceil - floor}`);
+  assert.ok(used > total * 0.7, `fotogramas usados ${used}`);
+  // la última parte de la vuelta también entró (la nube no se congeló)
+  assert.ok(pts.some((p) => p.x < -2 && p.z > 0.3), 'se ve la repisa del final de la vuelta');
+});

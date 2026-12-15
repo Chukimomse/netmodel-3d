@@ -20,9 +20,16 @@ npm start
 4. Pulsa **Permitir cámara y sensores** y acepta los dos permisos.
 5. Empieza **mirando la mesa de frente**, pulsa **Iniciar escaneo** y gira despacio sobre tu lugar (unos 10° por segundo), con el celular vertical y un poco inclinado hacia la mesa. El anillo verde del celular muestra qué parte ya está escaneada.
 
-En el visor ajusta **Celular sobre la mesa** a la altura aproximada a la que tienes el celular por encima del escritorio (por defecto 40 cm). Con ese dato el programa usa la mesa como regla para medir en centímetros reales.
+En el visor elige la **Regla**:
 
-Para probar sin celular pulsa **Probar con escena de ejemplo**: simula un escritorio con monitor, PC, taza y teclado, y pasa por el mismo cálculo que los datos reales.
+- **La mesa (escritorio)**: para escanear lo que hay sobre el escritorio. Pon en *Celular sobre la mesa* a qué altura tienes el celular por encima del escritorio (unos 40 cm).
+- **El piso (habitación)**: para escanear el cuarto. Pon en *Celular sobre el piso* a qué altura tienes el celular (sentado en una silla de ruedas, unos 110 cm).
+
+Con ese dato el programa mide en centímetros reales. Mantén el celular inclinado unos 20 a 30° hacia abajo para que la regla siempre se vea; si está muy horizontal, el celular te avisa.
+
+**Control de escala**: si se ven el piso y el techo, el visor mide la altura del cuarto (o a qué altura está la mesa del piso). Si no cuadra con un cuarto de unos 2.5 m o una mesa de unos 75 cm, muestra "escala dudosa" y un botón **Corregir escala**.
+
+Para probar sin celular pulsa **Probar con escena de ejemplo**: simula un cuarto con un escritorio (monitor, PC, taza y teclado) y pasa por el mismo cálculo que los datos reales. Con la regla "piso" da una vuelta completa por el cuarto.
 
 ## Qué hace cada parte
 
@@ -47,7 +54,7 @@ Depth Anything dice qué está más cerca o más lejos, pero no en metros, y su 
 
 - Supone que giras en tu lugar: no tiene en cuenta que el celular se desplaza unos centímetros al girar.
 - El rumbo del giroscopio puede desviarse unos grados en escaneos largos. Si la nube se "duplica", pulsa **Borrar escaneo** y vuelve a empezar mirando la mesa.
-- Si empiezas mirando el piso en vez de la mesa, la escala sale mal. Empieza siempre mirando la mesa.
+- Si la regla elegida no es la que se ve (por ejemplo, regla "mesa" pero apuntas al piso), la escala sale mal. El control de escala lo detecta cuando ve piso y techo, o mesa y piso.
 - No reconoce qué es cada objeto: solo dice que hay algo, de qué tamaño y dónde.
 - Las superficies brillantes, negras o transparentes (pantallas apagadas, vidrio) confunden al modelo.
 

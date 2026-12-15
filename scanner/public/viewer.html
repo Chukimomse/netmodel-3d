@@ -77,14 +77,15 @@
 
   <section>
     <h2>Ajustes</h2>
-    <div class="row"><label for="drop">Celular sobre la mesa</label><input id="drop" type="range" min="0.15" max="0.9" step="0.01" value="0.40"><output id="dropOut"></output></div>
-    <div class="row"><label for="calib">Escala</label>
-      <select id="calib"><option value="plane" selected>Usar la mesa como regla</option><option value="range">Solo cerca / lejos</option></select>
+    <div class="row"><label for="calib">Regla (escala)</label>
+      <select id="calib"><option value="mesa" selected>La mesa (escritorio)</option><option value="piso">El piso (habitación)</option><option value="range">Sin regla: cerca / lejos</option></select>
     </div>
+    <div class="row"><label for="drop" id="dropLabel">Celular sobre la mesa</label><input id="drop" type="range" min="0.15" max="1.8" step="0.01" value="0.40"><output id="dropOut"></output></div>
+    <div id="scaleCheck" style="font-size:12px;margin:6px 0;display:none"></div>
     <div class="row"><label for="near">Lo más cerca</label><input id="near" type="range" min="0.15" max="1" step="0.05" value="0.35"><output id="nearOut"></output></div>
     <div class="row"><label for="far">Lo más lejos</label><input id="far" type="range" min="1" max="6" step="0.1" value="2.5"><output id="farOut"></output></div>
     <div class="row"><label for="fov">Campo de visión</label><input id="fov" type="range" min="40" max="110" step="1" value="69"><output id="fovOut"></output></div>
-    <div class="row"><label for="minHeight">Alto mín. obstáculo</label><input id="minHeight" type="range" min="0.01" max="0.15" step="0.005" value="0.03"><output id="minHeightOut"></output></div>
+    <div class="row"><label for="minHeight">Alto mín. obstáculo</label><input id="minHeight" type="range" min="0.01" max="0.3" step="0.005" value="0.03"><output id="minHeightOut"></output></div>
     <div class="row"><label for="colorMode">Colores</label>
       <select id="colorMode"><option value="photo">Foto real</option><option value="obst" selected>Obstáculos / superficie</option><option value="height">Altura</option></select>
     </div>
@@ -100,6 +101,7 @@
   <section>
     <h2>Último fotograma</h2>
     <div id="previews"><canvas id="prevRgb"></canvas><canvas id="prevDepth"></canvas></div>
+    <div id="depthRange" style="font-size:12px;color:var(--mut);margin-top:4px"></div>
     <div id="frameInfo" style="font-size:12px;color:var(--mut);margin-top:6px"></div>
   </section>
 </aside>

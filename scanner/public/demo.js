@@ -24,7 +24,14 @@ const BOXES = [
   [-2.5, -1.2, -3, -2.45, 1.5, 3, [190, 200, 200]],
   [2.45, -1.2, -3, 2.5, 1.5, 3, [190, 200, 200]],
   [-3, -1.2, 2.45, 3, 1.5, 2.5, [200, 190, 200]],
+  // techo a 2.5 m del piso
+  [-3, 1.35, -3, 3, 1.4, 3, [230, 230, 230]],
+  // repisa alta contra la pared izquierda
+  [-2.45, -1.15, 0.2, -2.1, 0.6, 1.2, [90, 60, 40]],
 ];
+/** Altura real del celular sobre el piso en la escena de ejemplo. */
+export const DEMO_FLOOR_DROP = 1.15;
+export const DEMO_DESK_DROP = -DESK_Y;
 
 function rayBox(o, d, b) {
   let t0 = 0, t1 = Infinity;
@@ -78,7 +85,17 @@ export function renderDemoFrame(orient, { w = 120, h = 160, fovLong = 69, noise 
  * usa la mesa y no el piso), gira a la derecha y luego barre hacia la
  * izquierda, mirando un poco hacia abajo y con temblor de la mano.
  */
-export function demoOrientation(k, total) {
+export function demoOrientation(k, total, mode = 'mesa') {
+  if (mode === 'piso') {
+    // vuelta completa mirando hacia abajo, para ver el piso alrededor
+    const t = k / total;
+    return {
+      alpha: (t * 360) % 360,
+      beta: 74 + 14 * Math.sin(t * 20) + (Math.random() - 0.5) * 1.5,
+      gamma: (Math.random() - 0.5) * 2,
+      screen: 0,
+    };
+  }
   const t = k / total;
   const yaw = t < 0.25 ? -85 * (t / 0.25) : -85 + 170 * ((t - 0.25) / 0.75);
   return {
